@@ -1,4 +1,8 @@
-# `faust2api`: Android Support
+# Android Motion JNI bindings
+
+The faust2smartphone 1.1 Motion template uses these JNI bindings to access
+the generated DSP and its parameter metadata. For a complete app project,
+run `faust2smartphone -androidmotion yourFaustCode.dsp`.
 
 The JNI interface of the Faust support for Android can be regenerated at any point simply by running the following command from `/architecture/api/android`:
 

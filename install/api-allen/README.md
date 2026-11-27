@@ -1,18 +1,18 @@
 # `faust2api_a` Documentation
 
-**NOTE:** this documentation was taken from the `faust2api_a` README.
-
 ## Overview
- 
-This is an ongoing project and for now, "faust2api_a" is modified by Allen for "faust2smartphone". It keeps almost all the funtions of "faust2api" for iOS and Android.
+
+`faust2api_a` is the Faust API generator bundled with faust2smartphone 1.1.
+Install Faust and faust2smartphone before using it. Check the installed
+release with `faust2smartphone -v`.
 
 ## Using `faust2api_a`
 
-The various options of `faust2api` can be displayed at any point by running:
-
-	faust2api_a -help
-
-`faust2api_a` is part of the [Faust distribution](https://github.com/grame-cncm/faust). To use it, Faust must be properly installed on your system (read the Faust README in the previous link to get more information on how to do that).
+Run `faust2api_a -help` to list API generator options. To generate a complete
+Android Studio or Xcode app with the SHCUI V1 interface, use
+`faust2smartphone -androidmotion` or `faust2smartphone -iosmotion` with your DSP
+file. The [project README](../../README.md#shcui-v1-styles) documents Motion
+template versions and examples.
 
 ### Android Support
 

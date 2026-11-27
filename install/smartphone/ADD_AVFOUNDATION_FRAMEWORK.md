@@ -1,14 +1,8 @@
 # Adding AVFoundation Framework to faust2smartphone iOS Templates
 
-## Problem
-The iOS templates are missing the AVFoundation framework, which causes linker errors:
-```
-Undefined symbol: _AVAudioSessionCategoryPlayback
-Undefined symbol: _OBJC_CLASS_$_AVAudioSession
-```
-
-## Solution
-You need to add the AVFoundation framework to all three iOS template projects.
+The iOS templates in faust2smartphone 1.1 already link
+`AVFoundation.framework`. Use the steps below when repairing an older or
+customized Xcode project that reports missing `AVAudioSession` symbols.
 
 ## Method 1: Using Xcode (Recommended)
 

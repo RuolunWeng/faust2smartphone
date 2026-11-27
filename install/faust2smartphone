@@ -68,7 +68,7 @@ echoVersion ()
 	echo "===================================="
 	echo "- faust2smartphone(SHC) -"
 	echo "===================================="
-	echo "-     Version: 1.008    -"
+	echo "-     Version: 1.1      -"
 	echo "_2026.11_ SHCUI V1 and Motion update _"
 	echo "===================================="
 }
