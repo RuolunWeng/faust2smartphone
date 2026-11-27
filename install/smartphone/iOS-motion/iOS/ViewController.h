@@ -29,7 +29,6 @@
     CMMotionManager* _motionManager;
     CLLocationManager* _locationManager;
     
-    CMAttitude *referenceAttitude;
     
     NSTimer* _guiTimer;
     NSTimer *_sensorTimer;

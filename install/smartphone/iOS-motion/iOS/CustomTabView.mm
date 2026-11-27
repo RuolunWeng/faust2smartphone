@@ -2,10 +2,24 @@
 
 #import "CustomTabView.h"
 
+#include "SHCControlGeometry.h"
+
+static const CGFloat SHCTabHeight = 44;
+static char SHCControlRectKey;
+
+@interface SHCTabScrollView : UIScrollView
+@end
+
+@implementation SHCTabScrollView
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
+    return [view isKindOfClass:[UIControl class]] || [super touchesShouldCancelInContentView:view];
+}
+@end
+
 @implementation CustomTabView {
     id<CustomTabViewDelegate> __unsafe_unretained _delegate;
-    
-    
+    UIScrollView *_tabScroll;
+    UIView *_selectedPage;
 }
 
 - (void)setDelegate:(id<CustomTabViewDelegate>)delegate {
@@ -19,6 +33,23 @@
 // CustomButton delegate
 - (void)buttonTappedWithPath:(NSString *)path value:(CGFloat)ButtonValue{
     [self.delegate buttonTappedWithPath:path value:ButtonValue];
+}
+
+- (void)nentryButton:(CustomButton *)button increment:(NSInteger)direction {
+    [self.delegate nentryButton:button increment:direction];
+}
+- (void)knobButton:(CustomButton *)button normalizedValue:(CGFloat)value {
+    [self.delegate knobButton:button normalizedValue:value];
+}
+- (void)enumButton:(CustomButton *)button optionIndex:(NSInteger)index {
+    [self.delegate enumButton:button optionIndex:index];
+}
+
+- (NSArray<CustomButton *> *)activePageControls {
+    NSMutableArray *controls = [NSMutableArray array];
+    for (UIView *view in _selectedPage.subviews)
+        if ([view isKindOfClass:[CustomButton class]]) [controls addObject:view];
+    return controls;
 }
 
 - (void)buttonTappedCue{
@@ -49,118 +80,123 @@
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
-    
     if (self) {
-        // 初始化操作
-        self.userInteractionEnabled = YES;
-        self.multipleTouchEnabled = YES; // Enable multitouch for the entire view
-        _delegate = nil; // 初始化代理为nil
-        self.contentViews = [[NSMutableDictionary alloc] init];
-        self.tabButtons = [[NSMutableArray array] init];
-        
-        self.customBargraphs = [[NSMutableArray array] init];
-        self.customButtons = [[NSMutableArray array] init];
-//        self.nameForButton = [[NSMutableDictionary alloc] init];
-//        self.pathForButton = [[NSMutableDictionary alloc] init];
-//        
-//        self.sliderButtons = [[NSMutableArray array] init];
-//        self.padButtons = [[NSMutableArray array] init];
-        
-        
+        self.multipleTouchEnabled = YES;
+        self.clipsToBounds = YES;
+        _contentViews = [[NSMutableDictionary alloc] init];
+        self.tabButtons = [NSMutableArray array];
+        self.customBargraphs = [NSMutableArray array];
+        self.customButtons = [NSMutableArray array];
+
+        _tabScroll = [[SHCTabScrollView alloc] initWithFrame:CGRectZero];
+        _tabScroll.canCancelContentTouches = YES;
+        _tabScroll.directionalLockEnabled = YES;
+        _tabScroll.showsVerticalScrollIndicator = NO;
+        if (@available(iOS 11.0, *)) {
+            _tabScroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        }
+        [self addSubview:_tabScroll];
     }
     return self;
 }
 
+- (void)dealloc {
+    [_tabScroll release];
+    [_contentViews release];
+    [_tabButtons release];
+    [_customButtons release];
+    [_customBargraphs release];
+    [super dealloc];
+}
+
 - (void)setContentViews:(NSMutableDictionary<NSString *, UIView *> *)contentViews {
-    _contentViews = contentViews;
-    // 可以在这里根据 contentViews 来生成标签页，并将 ContentView 添加到 CustomTabView 中
-    // 例如：
-    for (NSString *title in contentViews.allKeys) {
-        UIView *contentView = contentViews[title];
-        [self addTabWithTitle:title contentView:contentView];
+    if (_contentViews == contentViews) return;
+    [_selectedPage removeFromSuperview];
+    _selectedPage = nil;
+    for (UIButton *button in self.tabButtons) [button removeFromSuperview];
+    [self.tabButtons removeAllObjects];
+    [_contentViews release];
+    _contentViews = [contentViews mutableCopy];
+    for (NSString *title in _contentViews.allKeys) {
+        [self addTabWithTitle:title contentView:_contentViews[title]];
     }
 }
 
+- (CGRect)pageFrame {
+    CGFloat height = self.bounds.size.height;
+    CGFloat top = MIN(SHCTabHeight, height);
+    return CGRectMake(0, top, self.bounds.size.width, height - top);
+}
 
 - (void)addTabWithTitle:(NSString *)title contentView:(UIView *)contentView {
-    // 创建按钮
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:title forState:UIControlStateNormal];
-    [button.titleLabel setFont:[UIFont fontWithName:@"HelveticaNeue-Bold" size:20]];//[UIFont systemFontOfSize:16.0]];
-    // Set adjustsFontSizeToFitWidth to true
-    button.titleLabel.adjustsFontSizeToFitWidth = YES;
+    button.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:20];
     [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    [button setBackgroundImage:[self imageWithColor:[UIColor colorWithRed:0.5 green:0.5  blue:0.5  alpha:0.25]] forState:UIControlStateNormal];
-    [button setBackgroundImage:[self imageWithColor:[UIColor colorWithRed:0.5 green:0  blue:0  alpha:1]] forState:UIControlStateSelected];
-    button.layer.cornerRadius = 8.0; // 圆角
+    [button setBackgroundImage:[self imageWithColor:[UIColor colorWithRed:0.5 green:0.5 blue:0.5 alpha:0.25]] forState:UIControlStateNormal];
+    [button setBackgroundImage:[self imageWithColor:[UIColor colorWithRed:0.5 green:0 blue:0 alpha:1]] forState:UIControlStateSelected];
+    button.layer.cornerRadius = 8;
     button.layer.masksToBounds = YES;
     [button addTarget:self action:@selector(tabButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [_tabScroll addSubview:button];
     [self.tabButtons addObject:button];
-    
-    // 设置按钮的位置和大小
-    CGFloat buttonWidth = self.frame.size.width / self.tabButtons.count;
-    CGFloat buttonHeight = 40.0; // 设置按钮高度
-    CGFloat buttonY = 0;
-    
-    // 对按钮的title进行排序
-    NSArray *sortedButtons = [self.tabButtons sortedArrayUsingComparator:^NSComparisonResult(UIButton *button1, UIButton *button2) {
-        return [button1.titleLabel.text compare:button2.titleLabel.text];
+    [self.tabButtons sortUsingComparator:^NSComparisonResult(UIButton *left, UIButton *right) {
+        NSComparisonResult order = [left.currentTitle caseInsensitiveCompare:right.currentTitle];
+        return order == NSOrderedSame ? [left.currentTitle compare:right.currentTitle] : order;
     }];
-    
-    
-    
-    // 重新设置按钮的frame
-    for (int i = 0; i < sortedButtons.count; i++) {
-        UIButton *currentButton = sortedButtons[i];
-        CGFloat buttonX = i * buttonWidth;
-        currentButton.frame = CGRectMake(buttonX, buttonY, buttonWidth, buttonHeight);
-        [self addSubview:currentButton];
-    }
-    
-    // 将 ContentView 添加到 contentViews 字典中
-    [self.contentViews setObject:contentView forKey:title];
-    
-    for (UIButton *button in self.tabButtons) {
-        [self tabButtonTapped:button];
-    }
-    //    UIButton *firstButton = self.buttons.firstObject;
-    //    [self tabButtonTapped:firstButton];
-    UIButton *lastButton = sortedButtons[0];
-    [self tabButtonTapped:lastButton];
-    
+
+    contentView.frame = [self pageFrame];
+    contentView.clipsToBounds = YES;
+    self.contentViews[title] = contentView;
+    [self setNeedsLayout];
+}
+
+- (void)selectTab:(UIButton *)button {
+    UIView *page = self.contentViews[button.currentTitle];
+    if (!page || page == _selectedPage) return;
+    for (CustomButton *button in [self activePageControls]) [button cancelInput];
+    [_selectedPage removeFromSuperview];
+    _selectedPage = page;
+    [self insertSubview:page belowSubview:_tabScroll];
+    for (UIButton *tab in self.tabButtons) tab.selected = tab == button;
+    [self.delegate customTabSelectionDidChange];
 }
 
 - (void)tabButtonTapped:(UIButton *)sender {
-    NSUInteger index = [self.tabButtons indexOfObject:sender];
-    //NSLog(@"index = %ld",index);
-    
-    if (index != NSNotFound && index < self.contentViews.allKeys.count) {
-        //NSString *title = self.contentViews.allKeys[index];
-        // 获取按钮对应的标题
-        NSString *title = sender.titleLabel.text;
-        UIView *contentView = self.contentViews[title];
-        
-        // 移除旧内容视图
-        for (UIView *subview in self.subviews) {
-            if ([subview isKindOfClass:[UIView class]] && ![self.tabButtons containsObject:subview]) {
-                [subview removeFromSuperview];
-            }
-        }
-        
-        contentView.frame = CGRectMake(0, CGRectGetMaxY(sender.frame), self.frame.size.width, self.frame.size.height - CGRectGetMaxY(sender.frame));
-        [self addSubview:contentView];
-        
-        
-        // 更新按钮的选中状态
-        for (UIButton *button in self.tabButtons) {
-            button.selected = NO;
-        }
-        sender.selected = YES;
-        
-    }
+    [self selectTab:sender];
+    CGFloat center = CGRectGetMidX(sender.frame) - _tabScroll.bounds.size.width / 2;
+    CGFloat limit = MAX(0, _tabScroll.contentSize.width - _tabScroll.bounds.size.width);
+    [_tabScroll setContentOffset:CGPointMake(MIN(MAX(0, center), limit), 0) animated:YES];
 }
 
-- (void)setContentViewWithButtonType:(NSString *)buttonType
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.tabButtons.count == 0) return;
+    CGRect pageFrame = [self pageFrame];
+    _tabScroll.frame = CGRectMake(0, 0, pageFrame.size.width, pageFrame.origin.y);
+    CGFloat equalWidth = pageFrame.size.width / self.tabButtons.count;
+    CGFloat x = 0;
+    for (UIButton *tab in self.tabButtons) {
+        CGFloat titleWidth = [tab.currentTitle sizeWithAttributes:@{NSFontAttributeName:tab.titleLabel.font}].width;
+        CGFloat width = MAX(equalWidth, MAX(80, ceil(titleWidth) + 24));
+        tab.frame = CGRectMake(x, 0, width, SHCTabHeight);
+        x += width;
+    }
+    _tabScroll.contentSize = CGSizeMake(x, SHCTabHeight);
+    CGFloat limit = MAX(0, x - _tabScroll.bounds.size.width);
+    if (_tabScroll.contentOffset.x > limit) _tabScroll.contentOffset = CGPointMake(limit, 0);
+
+    for (UIView *page in self.contentViews.allValues) {
+        page.frame = pageFrame;
+        for (UIView *control in page.subviews) {
+            NSValue *rect = objc_getAssociatedObject(control, &SHCControlRectKey);
+            if (rect) control.frame = SHCControlFrame(rect.CGRectValue, page.bounds.size);
+        }
+    }
+    if (!_selectedPage) [self selectTab:self.tabButtons.firstObject];
+}
+
+- (CustomButton *)setContentViewWithButtonType:(NSString *)buttonType
                                    X:(int)coordinationX
                                    Y:(int)coordinationY
                                Width:(int)widthPercent
@@ -175,53 +211,32 @@
                            initValues:(NSArray *)initValues
                      ContentViewName:(NSString *)contentViewName {
     
-    // 检查 contentViews 字典中是否已经存在该 contentViewName
-    UIView *existingContentView;
-    //    UIView *existingContentView = self.contentViews[contentViewName];
-    if (!self.contentViews[contentViewName]) {
-        // 如果存在，直接在现有的 contentView 上进行添加操作
-        // 可以根据需要在这里对现有的 contentView 进行更新或添加内容
-        //        existingContentView = [[UIView alloc] initWithFrame:CGRectMake(0, 44.0, self.frame.size.width, self.frame.size.height - 44.0)];
-        existingContentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.frame.size.width, self.frame.size.height)];
-        existingContentView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        
-        [self addTabWithTitle:contentViewName contentView:existingContentView];
-    } else {
-        existingContentView = self.contentViews[contentViewName];
+    CGRect rect = SHCControlPercentRect(coordinationX, coordinationY, widthPercent, heightPercent);
+    if (CGRectIsEmpty(rect)) return nil;
+    UIView *page = self.contentViews[contentViewName];
+    if (!page) {
+        page = [[[UIView alloc] initWithFrame:[self pageFrame]] autorelease];
+        [self addTabWithTitle:contentViewName contentView:page];
     }
-    
-    // 创建按钮
-    //UIButton *button;
-    CGFloat selectedRed = selectedRedInt / 255.0;
-    CGFloat selectedGreen = selectedGreenInt / 255.0;
-    CGFloat selectedBlue = selectedBlueInt / 255.0;
-    CGFloat selectedAlpha = selectedAlphaInt / 255.0;
-    
-    // 计算百分比值对应的具体坐标位置
-    CGFloat x = coordinationX * existingContentView.frame.size.width / 100;
-    CGFloat y = coordinationY * existingContentView.frame.size.height / 100;
-    CGFloat width = widthPercent * existingContentView.frame.size.width / 100;
-    CGFloat height = heightPercent * existingContentView.frame.size.height / 100;
-    
-    
-    //CGFloat lineInit = 4;
-    
-    
-    CustomButton *myButton = [[CustomButton alloc] initWithButtonType:buttonType X:x Y:y Width:width Height:height name:name path:path tag:tag selectedColor:[UIColor colorWithRed:selectedRed green:selectedGreen blue:selectedBlue alpha:selectedAlpha] lineInits:initValues];
-    
-    myButton.delegate = self;
-    [myButton initStatus];
-    
-    // 添加按钮到选项卡视图中
-    [existingContentView addSubview:myButton];
-    
-    [self.customButtons addObject:myButton];
-    
-    if ([buttonType isEqual:@"vbargraph"] or [buttonType isEqual:@"hbargraph"]) {
-        [self.customBargraphs addObject:myButton];
+
+    CGRect frame = SHCControlFrame(rect, page.bounds.size);
+    UIColor *color = [UIColor colorWithRed:selectedRedInt / 255.0 green:selectedGreenInt / 255.0
+                                     blue:selectedBlueInt / 255.0 alpha:selectedAlphaInt / 255.0];
+    CustomButton *button = [[[CustomButton alloc] initWithButtonType:buttonType
+                                                                  X:frame.origin.x Y:frame.origin.y
+                                                              Width:frame.size.width Height:frame.size.height
+                                                               name:name path:path tag:tag
+                                                      selectedColor:color lineInits:initValues] autorelease];
+    button.delegate = self;
+    objc_setAssociatedObject(button, &SHCControlRectKey, [NSValue valueWithCGRect:rect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [button initStatus];
+    [page addSubview:button];
+    [self.customButtons addObject:button];
+    if ([buttonType isEqual:@"vbargraph"] || [buttonType isEqual:@"hbargraph"]) {
+        [self.customBargraphs addObject:button];
     }
-    
-    
+    [self setNeedsLayout];
+    return button;
 }
 
 // 定义一个方法，用于生成指定颜色的背景图片

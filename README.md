@@ -195,6 +195,11 @@ In your FAUST .dsp file, declare [SHCUI] interface you need in metadata, which w
 => [SHCUI] frame Coordination X/Y; Width/Height [in percent 0-100]
 => [SHCUI] frame Color in Red/Green/Blue/Alpha [0-255]
 
+The tab strip scrolls horizontally when the titles need more room. Each tab has
+its own canvas below the strip. A rectangle of `0 0 100 100` fills that canvas.
+Rectangles that cross an edge are clipped to the canvas, and rectangles that
+have no visible area are skipped.
+
 ###### [SHCUI] interface types:
 //_Normal FaustUI-like types_
 
@@ -277,6 +282,46 @@ NOTA: an altenative way to setRef of motion.lib, Faust UI "/setref_rota" need to
 ```
 trigsetRef = button("setref_rota[osc:/setRef][SHCUI: Master setRef 50 0 50 25 0 0 255 255]");
 ```
+
+#### SHCUI V1 styles
+
+faust2smartphone **1.008** generates Android and iOS Motion projects at app
+version **3.1.0** (build **2**). Both templates support the SHCUI V1 controls
+below. The iOS Motion template targets iOS 15 or later.
+
+[SHC_UI.dsp](examples/2_Motion_Mode/SHC_UI.dsp) is the source from SHCdyna's
+SHC_UI FaustPiece 5.1.1. It is a silent interface example with microphone
+level monitoring. Run these commands from separate working directories with
+a copy of the source in each directory.
+
+```sh
+faust2smartphone -androidmotion SHC_UI.dsp
+faust2smartphone -iosmotion SHC_UI.dsp
+```
+
+| Metadata | SHCUI control types | Behavior |
+| --- | --- | --- |
+| `nentry` as the SHCUI type | `nentry` | Tap the sides to step. Tap the center to edit a signed decimal value. |
+| `[style:led]`, `[style:numerical]` | `hbargraph`, `vbargraph` | Read-only LED brightness or a numerical readout. `[unit:...]` supplies the displayed unit. |
+| `[style:knob]` | `hslider`, `vslider`, `nentry` | A linear knob with two-finger fine adjustment and double-tap entry. |
+| `[style:menu{'Dry':0;'Drive':2;'Wide':5}]` | `hslider`, `vslider`, `nentry` | A menu whose options write their declared values. |
+| `[style:radio{'A':0;'B':2;'C':5}]` | `hslider`, `vslider` | A horizontal or vertical group of choices. |
+
+Invalid style declarations retain the base control. Labels come from the Faust
+UI, while writes continue to use the complete parameter address. A canceled
+button or pad gesture releases its gate. Cue and counter tips follow the
+selected tab and reserve their layout space across tab switches.
+
+The direct Motion addresses `yaw`, `pitch` and `roll` report relative
+Z–Y–X Euler angles in radians. `quaternionw` through `quaternionz` report the
+same reference-relative orientation. `useraccx/y/z` use device axes and units
+of g, with gravity removed. The first valid sample after startup or Set
+Reference establishes the reference. The platform-specific legacy
+`[motion:...]` channel mapping remains available for existing patches.
+
+The [SHCUI V1 Motion fixture](tests/fixtures/shcui-v1-motion.dsp) generates both
+platform projects. On macOS, run `python3 tests/verify_motion_policies.py` with
+Xcode and a JDK installed to compare geometry, style and Motion policies.
 
 ***Please check the exmaple code in examples/2_Motion_Mode***
 

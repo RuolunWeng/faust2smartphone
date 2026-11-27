@@ -11,6 +11,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)buttonTappedWithPath:(NSString *)path value:(CGFloat)ButtonValue;
 
+- (void)nentryButton:(CustomButton *)button increment:(NSInteger)direction;
+- (void)knobButton:(CustomButton *)button normalizedValue:(CGFloat)value;
+- (void)enumButton:(CustomButton *)button optionIndex:(NSInteger)index;
+- (void)customTabSelectionDidChange;
+
 - (void)buttonTappedCue;
 - (void)buttonTappedNextCue;
 - (void)buttonTappedPrevCue;
@@ -39,7 +44,8 @@ NS_ASSUME_NONNULL_BEGIN
 //@property (nonatomic, strong) NSMutableArray *sliderButtons;
 //@property (nonatomic, strong) NSMutableArray *padButtons;
 
-- (void)setContentViewWithButtonType:(NSString *)buttonType
+- (NSArray<CustomButton *> *)activePageControls;
+- (nullable CustomButton *)setContentViewWithButtonType:(NSString *)buttonType
                                    X:(int)coordinationX
                                    Y:(int)coordinationY
                                Width:(int)widthPercent

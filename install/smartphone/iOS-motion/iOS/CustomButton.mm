@@ -3,11 +3,13 @@
 #import <objc/runtime.h>
 
 #import "CustomButton.h"
+#include "SHCNumericValue.h"
+#include "SHCTextFit.h"
 
 
 @implementation CustomButton {
     id<CustomButtonDelegate> __unsafe_unretained _delegate;
-    
+    UITouch *_legacyTouch;
 }
 
 - (void)setDelegate:(id<CustomButtonDelegate>)delegate {
@@ -18,24 +20,43 @@
     return _delegate;
 }
 
-
+- (void)dealloc {
+    _delegate = nil;
+    [_lineInits release];
+    [_customButtonType release];
+    [_selectedColor release];
+    [_nameForButton release];
+    [_pathForButton release];
+    [_meterStyle release];
+    [_meterUnit release];
+    [_meterIndicator release];
+    [_knobTouch release];
+    [_legacyTouch release];
+    [_enumLabels release];
+    [_enumValues release];
+    [_radioScroll release];
+    [_controlHeading release];
+    [_controlValue release];
+    [_entryMinus release];
+    [_entryPlus release];
+    [super dealloc];
+}
 
 - (instancetype)initWithButtonType:(NSString *)buttonType
-                                 X:(int)x
-                                 Y:(int)y
-                             Width:(int)width
-                            Height:(int)height
+                                 X:(CGFloat)x
+                                 Y:(CGFloat)y
+                             Width:(CGFloat)width
+                            Height:(CGFloat)height
                               name:(NSString *)name
                               path:(NSString *)path
                                tag:(NSInteger)tag
                      selectedColor:(UIColor *)selectedColor
                          lineInits:(NSArray *)lineInits
 {
-    
-    self = [super init];
+    self = [super initWithFrame:CGRectMake(x, y, width, height)];
     if (self) {
         self.userInteractionEnabled = YES;
-        self.multipleTouchEnabled = YES; // Enable multitouch for the entire view
+        self.multipleTouchEnabled = YES; // Required for multi-touch SHC UI controls
         
         self.customButtonType = buttonType;
         self.selectedColor = selectedColor;
@@ -43,13 +64,10 @@
         self.lineWidth = 2;
         self.nameForButton = name;
         self.pathForButton = path;
+        self.accessibilityIdentifier = path;
         self.tag = tag; // 设置按钮的标签
         
-        
-        // 设置按钮的 frame
-        self.frame = CGRectMake(x, y, width, height);
-        
-        if ([buttonType isEqualToString:@"checkbox"]) {
+            if ([buttonType isEqualToString:@"checkbox"]) {
             [self setupToggleButton];
         } else if ([buttonType isEqualToString:@"button"]) {
             [self setupButton];
@@ -63,6 +81,8 @@
             [self setupInitCueButton];
         } else if ([buttonType isEqualToString:@"setRef"]) {
             [self setupSetRefButton];
+        } else if ([buttonType isEqualToString:@"nentry"]) {
+            [self setupButton];
         } else if ([buttonType isEqualToString:@"hslider"]) {
             [self setupTouchScreenXButton];
         } else if ([buttonType isEqualToString:@"vslider"]) {
@@ -79,11 +99,27 @@
             [self setupVumeterYButton];
         }
         
+        // BUILD-40: iOS 18 fix - Set dynamic font size based on button dimensions
+        // Calculate font size as 30% of the smaller dimension (width or height)
+        // Use adjustsFontSizeToFitWidth to automatically scale down if text is too long
+        CGFloat fontSize = MIN(width * 0.3, height * 0.3);
+        UIFont *font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:fontSize];
+
+        // BUILD-40: iOS 18 workaround - Delay font setting to avoid CoreText crash
+        // Setting titleLabel.font immediately after init can trigger CoreText crash in iOS 18
+        // Delay by 0.1 seconds to let UIButton fully initialize first
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            @try {
+                self.titleLabel.font = font;
+                self.titleLabel.adjustsFontSizeToFitWidth = YES;
+                self.titleLabel.minimumScaleFactor = 0.3; // Allow shrinking to 30% of original size
+                self.titleLabel.lineBreakMode = NSLineBreakByClipping; // Don't break lines, just shrink
+            } @catch (NSException *exception) {
+                NSLog(@"⚠️ Failed to set CustomButton font (iOS 18 bug): %@", exception);
+                // Font will remain at system default if this fails
+            }
+        });
         
-        UIFont *font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:MIN(self.frame.size.width * 0.3, self.frame.size.height * 0.3)];
-        
-        // Set the adjusted font for the button's title label
-        self.titleLabel.font = font;
         [self setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
         
         self.layer.borderWidth = 2.0; // Set the border width as needed
@@ -93,15 +129,44 @@
         // Make sure to enable masksToBounds to apply the corner radius
         self.layer.masksToBounds = YES;
         
-        // Set adjustsFontSizeToFitWidth to true
-        self.titleLabel.adjustsFontSizeToFitWidth = YES;
-        //        [self.titleLabel sizeToFit];
-        //
+        // BUILD-40: Skip font and adjustsFontSizeToFitWidth to avoid titleLabel access
+        //        [self setNeedsDisplay];
         //        [self setNeedsDisplay];
         
         
     }
     return self;
+}
+
+- (void)setFrame:(CGRect)frame {
+    CGSize oldSize = self.bounds.size;
+    [super setFrame:frame];
+    CGSize size = self.bounds.size;
+    if (CGSizeEqualToSize(oldSize, size) || size.width <= 0 || size.height <= 0) return;
+
+    CAGradientLayer *gradientX = objc_getAssociatedObject(self, "gradientLayerX");
+    CAGradientLayer *gradientY = objc_getAssociatedObject(self, "gradientLayerY");
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    gradientX.frame = self.bounds;
+    gradientY.frame = self.bounds;
+    [CATransaction commit];
+
+    if (oldSize.width <= 0 || oldSize.height <= 0) return;
+    self.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:MIN(size.width, size.height) * 0.3];
+    UIView *vertical = objc_getAssociatedObject(self, "verticalLine");
+    UIView *horizontal = objc_getAssociatedObject(self, "horizontalLine");
+    BOOL pad = [self.customButtonType isEqual:@"pad"];
+    if (vertical) {
+        CGRect line = vertical.frame;
+        CGFloat scale = size.width / oldSize.width;
+        vertical.frame = CGRectMake(line.origin.x * scale, 0, pad ? line.size.width : line.size.width * scale, size.height);
+    }
+    if (horizontal) {
+        CGRect line = horizontal.frame;
+        CGFloat scale = size.height / oldSize.height;
+        horizontal.frame = CGRectMake(0, line.origin.y * scale, size.width, pad ? line.size.height : line.size.height * scale);
+    }
 }
 
 - (void)initStatus {
@@ -180,27 +245,27 @@
 }
 
 - (void)setupTrigCueButton {
-    [self setTitle:@"TrigCue" forState:UIControlStateNormal];
+    [self setTitle:self.nameForButton forState:UIControlStateNormal];
     [self setBackgroundColor:self.selectedColor];
 }
 
 - (void)setupNextCueButton {
-    [self setTitle:@"NextCue" forState:UIControlStateNormal];
+    [self setTitle:self.nameForButton forState:UIControlStateNormal];
     [self setBackgroundColor:self.selectedColor];
 }
 
 - (void)setupPrevCueButton {
-    [self setTitle:@"PrevCue" forState:UIControlStateNormal];
+    [self setTitle:self.nameForButton forState:UIControlStateNormal];
     [self setBackgroundColor:self.selectedColor];
 }
 
 - (void)setupInitCueButton {
-    [self setTitle:@"InitCue" forState:UIControlStateNormal];
+    [self setTitle:self.nameForButton forState:UIControlStateNormal];
     [self setBackgroundColor:self.selectedColor];
 }
 
 - (void)setupSetRefButton {
-    [self setTitle:@"setRef" forState:UIControlStateNormal];
+    [self setTitle:self.nameForButton forState:UIControlStateNormal];
     [self setBackgroundColor:self.selectedColor];
 }
 
@@ -224,11 +289,10 @@
         gradientLayer.frame = self.bounds;
         
         // Define colors for the gradient
-        UIColor *startColor = [UIColor colorWithRed:0.25 green:0.25 blue:0.25 alpha:0.0];  // Gray base color
+        UIColor *startColor = [UIColor colorWithWhite:0.25 alpha:0];
         
         // Adjust end color based on the value (scale between 0 to 1)
-        CGFloat endAlpha = [self.lineInits[0] floatValue]*alpha+0.1; // Set alpha based on the current value
-        UIColor *endColor = [self.selectedColor colorWithAlphaComponent:endAlpha]; // Adjust selected color based on value
+        UIColor *endColor = [self.selectedColor colorWithAlphaComponent:[self.lineInits[0] floatValue] * alpha + 0.1];
         // Apply colors to gradient layer
         gradientLayer.colors = @[(__bridge id)startColor.CGColor, (__bridge id)endColor.CGColor];
         
@@ -237,10 +301,7 @@
         gradientLayer.endPoint = CGPointMake(0.0, 0.0);
         
         // Calculate the initial position of the vertical line based on lineInits
-        CGFloat lineInitX = mapValue([self.lineInits[0] floatValue], 0, 1, 0, self.frame.size.width);
-        // Dynamically adjust the gradient's stop point based on the vertical line's width
-        CGFloat percentage = lineInitX / self.frame.size.width;
-        gradientLayer.locations = @[@(percentage), @(1.0)];  // Gradient stops at the vertical line position
+        gradientLayer.locations = @[self.lineInits[0], @(1.0)];
         
         // Add the gradient layer to the button
         [self.layer insertSublayer:gradientLayer atIndex:0];
@@ -249,7 +310,7 @@
         objc_setAssociatedObject(self, "gradientLayerX", gradientLayer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     
-    [self setBackgroundImage:[self imageWithColor:[UIColor colorWithRed:0.25 green:0.25  blue:0.25  alpha:1]] forState:UIControlStateNormal];
+    [self setBackgroundImage:[self imageWithColor:[UIColor colorWithWhite:0.25 alpha:1]] forState:UIControlStateNormal];
 }
 
 - (void)setupVumeterYButton {
@@ -266,11 +327,10 @@
         gradientLayer.frame = self.bounds;
         
         // Define colors for the gradient
-        UIColor *startColor = [UIColor colorWithRed:0.25 green:0.25 blue:0.25 alpha:0.0];  // Gray base color
+        UIColor *startColor = [UIColor colorWithWhite:0.25 alpha:0];
         
         // Adjust end color based on the value (scale between 0 to 1)
-        CGFloat endAlpha = [self.lineInits[0] floatValue]*alpha+0.1; // Set alpha based on the current value
-        UIColor *endColor = [self.selectedColor colorWithAlphaComponent:endAlpha]; // Adjust selected color based on value
+        UIColor *endColor = [self.selectedColor colorWithAlphaComponent:[self.lineInits[0] floatValue] * alpha + 0.1];
         // Apply colors to gradient layer
         gradientLayer.colors = @[(__bridge id)startColor.CGColor, (__bridge id)endColor.CGColor];
         
@@ -279,9 +339,7 @@
         gradientLayer.endPoint = CGPointMake(0.0, 1.0);   // Top
         
         // Initial line position based on the normalized Y coordinate (0 to 1 scale)
-        CGFloat lineInitY = mapValue([self.lineInits[0] floatValue], 0, 1, 0, self.frame.size.height);
-        // Set gradient stops depending on lineInitY height
-        gradientLayer.locations = @[@(lineInitY / self.frame.size.height), @(1.0)];
+        gradientLayer.locations = @[self.lineInits[0], @(1.0)];
         
         // Add the gradient layer to the button
         [self.layer insertSublayer:gradientLayer atIndex:0];
@@ -290,7 +348,7 @@
         objc_setAssociatedObject(self, "gradientLayerY", gradientLayer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     
-    [self setBackgroundImage:[self imageWithColor:[UIColor colorWithRed:0.25 green:0.25  blue:0.25  alpha:1]] forState:UIControlStateNormal];
+    [self setBackgroundImage:[self imageWithColor:[UIColor colorWithWhite:0.25 alpha:1]] forState:UIControlStateNormal];
     
 }
 
@@ -385,6 +443,31 @@
 
 // Another way to gerer multi touch
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.radioScroll || [self.customButtonType hasSuffix:@"bargraph"]) return;
+    if (self.usesMenu) {
+        [self.delegate nentryButton:self increment:0];
+        return;
+    }
+    if (self.usesKnob) {
+        if (!self.knobTouch) {
+            self.knobTouch = [touches anyObject];
+            self.knobStartY = [self.knobTouch locationInView:self].y;
+            self.knobStartValue = self.knobValue;
+        }
+        return;
+    }
+    if ([self.customButtonType isEqualToString:@"nentry"]) {
+        if (touches.count == 1) {
+            CGFloat x = [[touches anyObject] locationInView:self].x;
+            NSInteger direction = x < self.bounds.size.width * 0.25 ? -1 :
+                                  x > self.bounds.size.width * 0.75 ? 1 : 0;
+            [self.delegate nentryButton:self increment:direction];
+        }
+        return;
+    }
+    if (_legacyTouch) return;
+    _legacyTouch = [[touches anyObject] retain];
+    touches = [NSSet setWithObject:_legacyTouch];
     //[super touchesBegan:touches withEvent:event];
     
     for (UITouch *touch in touches) {
@@ -436,7 +519,7 @@
             // Assign the new color to the background color property
             self.backgroundColor = newColor;
             
-            [self.delegate buttonTappedCue];
+
             
         } else if ([self.customButtonType isEqual:@"nextCue"]) {
             // Handle touch event for the button
@@ -460,7 +543,7 @@
             // Assign the new color to the background color property
             self.backgroundColor = newColor;
             
-            [self.delegate buttonTappedNextCue];
+
             
         } else if ([self.customButtonType isEqual:@"prevCue"]) {
             // Handle touch event for the button
@@ -484,7 +567,7 @@
             // Assign the new color to the background color property
             self.backgroundColor = newColor;
             
-            [self.delegate buttonTappedPrevCue];
+
             
         } else if ([self.customButtonType isEqual:@"initCue"]) {
             // Handle touch event for the button
@@ -508,7 +591,7 @@
             // Assign the new color to the background color property
             self.backgroundColor = newColor;
             
-            [self.delegate buttonTappedInitCue];
+
             
         } else if ([self.customButtonType isEqual:@"setRef"]) {
             // Handle touch event for the button
@@ -532,7 +615,7 @@
             // Assign the new color to the background color property
             self.backgroundColor = newColor;
             
-            [self.delegate buttonTappedSetRef];
+
             
         } else if ([self.customButtonType isEqual:@"trigCounter"]) {
             // Handle touch event for the button
@@ -556,7 +639,7 @@
             // Assign the new color to the background color property
             self.backgroundColor = newColor;
             
-            [self.delegate buttonTappedCounter:self.pathForButton tag:self.tag];
+
             
         } else if ([self.customButtonType isEqual:@"hslider"]) {
             
@@ -627,7 +710,22 @@
 
 - (void) touchesMoved:(NSSet *)touches
             withEvent:(UIEvent *)event {
+    // Styled selectors must never fall through to the underlying slider.
+    if (self.usesMenu || self.radioScroll) return;
+    if (self.usesKnob) {
+        if (self.knobTouch && [touches containsObject:self.knobTouch]) {
+            CGFloat y = [self.knobTouch locationInView:self].y;
+            CGFloat value = SHCKnobDrag(self.knobStartValue, self.knobStartY - y,
+                                       self.bounds.size.height, [event touchesForView:self].count > 1);
+            self.knobStartValue = value;
+            self.knobStartY = y;
+            [self.delegate knobButton:self normalizedValue:MIN(MAX(value, 0), 1)];
+        }
+        return;
+    }
     
+    if (!_legacyTouch || ![touches containsObject:_legacyTouch]) return;
+    touches = [NSSet setWithObject:_legacyTouch];
     for (UITouch *touch in touches) {
         CGPoint touchPoint = [touch locationInView:self];
         
@@ -702,6 +800,24 @@
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.usesMenu || self.radioScroll) return;
+    if (self.usesKnob) {
+        if (self.knobTouch && [touches containsObject:self.knobTouch]) {
+            BOOL edit = self.knobTouch.tapCount == 2;
+            self.knobTouch = nil;
+            if (edit) [self.delegate nentryButton:self increment:0];
+        }
+        return;
+    }
+    if (!_legacyTouch || ![touches containsObject:_legacyTouch]) return;
+    UITouch *touch = [[_legacyTouch retain] autorelease];
+    if (!CGRectContainsPoint(self.bounds, [touch locationInView:self])) {
+        [self cancelInput];
+        return;
+    }
+    [_legacyTouch release];
+    _legacyTouch = nil;
+    touches = [NSSet setWithObject:touch];
     //[super touchesEnded:touches withEvent:event];
     
     for (UITouch *touch in touches) {
@@ -746,6 +862,7 @@
                 }
                 
             } else if ([self.customButtonType isEqual:@"trigCue"]) {
+                [self.delegate buttonTappedCue];
                 // Handle touch event for the button
                 // 处理trigCue按钮点击事件
                 
@@ -767,6 +884,7 @@
                 self.backgroundColor = newColor;
                 
             } else if ([self.customButtonType isEqual:@"nextCue"]) {
+                [self.delegate buttonTappedNextCue];
                 // Handle touch event for the button
                 // 处理trigCue按钮点击事件
                 
@@ -788,6 +906,7 @@
                 self.backgroundColor = newColor;
                 
             } else if ([self.customButtonType isEqual:@"prevCue"]) {
+                [self.delegate buttonTappedPrevCue];
                 // Handle touch event for the button
                 // 处理trigCue按钮点击事件
                 
@@ -809,6 +928,7 @@
                 self.backgroundColor = newColor;
                 
             } else if ([self.customButtonType isEqual:@"initCue"]) {
+                [self.delegate buttonTappedInitCue];
                 // Handle touch event for the button
                 // 处理trigCue按钮点击事件
                 
@@ -830,6 +950,7 @@
                 self.backgroundColor = newColor;
                 
             } else if ([self.customButtonType isEqual:@"setRef"]) {
+                [self.delegate buttonTappedSetRef];
                 // Handle touch event for the button
                 // 处理setRef按钮点击事件
                 
@@ -851,6 +972,7 @@
                 self.backgroundColor = newColor;
                 
             } else if ([self.customButtonType isEqual:@"trigCounter"]) {
+                [self.delegate buttonTappedCounter:self.pathForButton tag:self.tag];
                 // Handle touch event for the button
                 // 处理trigCounter按钮点击事件
                 
@@ -941,7 +1063,340 @@
     //[self setNeedsDisplay];
 }
 
+- (void)cancelInput {
+    self.knobTouch = nil;
+    if (!_legacyTouch) return;
+    [_legacyTouch release];
+    _legacyTouch = nil;
+    if ([self.customButtonType isEqual:@"button"] || [self.customButtonType isEqual:@"pad"]) {
+        [self.delegate buttonTappedWithPath:self.pathForButton value:0];
+        self.selected = NO;
+        ((UIView *)objc_getAssociatedObject(self, "verticalLine")).backgroundColor = [UIColor blackColor];
+        ((UIView *)objc_getAssociatedObject(self, "horizontalLine")).backgroundColor = [UIColor blackColor];
+    }
+    if (![@[@"checkbox", @"hslider", @"vslider"] containsObject:self.customButtonType])
+        self.backgroundColor = self.selectedColor;
+    self.layer.borderColor = [UIColor blackColor].CGColor;
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if ((_legacyTouch && [touches containsObject:_legacyTouch]) ||
+        (self.knobTouch && [touches containsObject:self.knobTouch])) [self cancelInput];
+}
+
+- (void)configureKnobWithValue:(CGFloat)value {
+    self.usesKnob = YES;
+    self.knobValue = isfinite(value) ? MIN(MAX(value, 0), 1) : 0;
+    ((CALayer *)objc_getAssociatedObject(self, "gradientLayerX")).hidden = YES;
+    ((CALayer *)objc_getAssociatedObject(self, "gradientLayerY")).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(self, "verticalLine")).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(self, "horizontalLine")).hidden = YES;
+    if (!self.meterIndicator) {
+        self.meterIndicator = [CAShapeLayer layer];
+        self.meterIndicator.fillColor = [UIColor clearColor].CGColor;
+        self.meterIndicator.strokeColor = self.selectedColor.CGColor;
+        self.meterIndicator.lineCap = kCALineCapRound;
+        [self.layer insertSublayer:self.meterIndicator below:self.titleLabel.layer];
+        [self setBackgroundImage:nil forState:UIControlStateNormal];
+        // Match the existing bargraph/numerical neutral background.
+        self.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1];
+    }
+    [self setNeedsLayout];
+}
+
+- (void)configureRadioLabels:(NSArray *)labels values:(NSArray *)values {
+    self.enumLabels = labels;
+    self.enumValues = values;
+    ((UIView *)objc_getAssociatedObject(self, "verticalLine")).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(self, "horizontalLine")).hidden = YES;
+    [self setTitle:@"" forState:UIControlStateNormal];
+    UIScrollView *scroll = [[[UIScrollView alloc] initWithFrame:self.bounds] autorelease];
+    scroll.delaysContentTouches = NO;
+    self.radioScroll = scroll;
+    self.isAccessibilityElement = NO;
+    [self addSubview:scroll];
+    for (NSUInteger i = 0; i < labels.count; i++) {
+        UIButton *option = [UIButton buttonWithType:UIButtonTypeSystem];
+        option.tag = i;
+        option.isAccessibilityElement = YES;
+        option.accessibilityLabel = labels[i];
+        option.accessibilityIdentifier = [NSString stringWithFormat:@"%@.option.%lu", self.pathForButton, (unsigned long)i];
+        [option setTitle:labels[i] forState:UIControlStateNormal];
+        [option setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+        option.titleLabel.font = [UIFont fontWithName:@"HelveticaNeue-Bold" size:16];
+        option.titleLabel.adjustsFontSizeToFitWidth = YES;
+        option.layer.borderWidth = 1;
+        option.layer.borderColor = [UIColor blackColor].CGColor;
+        [option addTarget:self action:@selector(radioOptionTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [scroll addSubview:option];
+    }
+    self.accessibilityElements = [scroll.subviews filteredArrayUsingPredicate:
+        [NSPredicate predicateWithBlock:^BOOL(id view, NSDictionary *bindings) {
+            return [view isKindOfClass:[UIButton class]];
+        }]];
+    [self setNeedsLayout];
+}
+
+- (void)configureMenuLabels:(NSArray *)labels values:(NSArray *)values {
+    self.enumLabels = labels;
+    self.enumValues = values;
+    self.usesMenu = YES;
+    ((UIView *)objc_getAssociatedObject(self, "verticalLine")).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(self, "horizontalLine")).hidden = YES;
+    [self setupButton];
+    self.titleLabel.numberOfLines = 2;
+    self.titleLabel.textAlignment = NSTextAlignmentCenter;
+}
+
+- (void)radioOptionTapped:(UIButton *)sender {
+    [self.delegate enumButton:self optionIndex:sender.tag];
+}
+
+- (void)displayEnumValue:(CGFloat)value {
+    if (self.usesMenu) {
+        NSString *selection = @"Unmatched";
+        for (NSUInteger i = 0; i < self.enumValues.count; i++) {
+            if (isfinite(value) && (float)value == [self.enumValues[i] floatValue]) {
+                selection = self.enumLabels[i];
+                break;
+            }
+        }
+        [self displayControlValue:[selection stringByAppendingString:@"  v"] entry:NO];
+        return;
+    }
+    CGFloat alpha = CGColorGetAlpha(self.selectedColor.CGColor);
+    for (UIButton *option in self.radioScroll.subviews) {
+        if (![option isKindOfClass:[UIButton class]] || option.tag >= self.enumValues.count) continue;
+        float candidate = [self.enumValues[option.tag] floatValue];
+        BOOL selected = isfinite(value) && (float)value == candidate;
+        option.backgroundColor = selected ? self.selectedColor : [UIColor colorWithWhite:0.5 alpha:alpha];
+        option.accessibilityValue = selected ? @"Selected" : @"Not selected";
+    }
+}
+
+- (void)displayControlValue:(NSString *)value entry:(BOOL)entry {
+    if (!self.controlHeading) {
+        self.controlHeading = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+        self.controlValue = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+        for (UILabel *label in @[self.controlHeading, self.controlValue]) {
+            label.userInteractionEnabled = NO;
+            label.textAlignment = NSTextAlignmentCenter;
+            label.adjustsFontSizeToFitWidth = YES;
+            label.minimumScaleFactor = 0.4;
+            label.textColor = [UIColor blackColor];
+            [self addSubview:label];
+        }
+        [self setTitle:@"" forState:UIControlStateNormal];
+        self.titleLabel.hidden = YES;
+    }
+    self.controlHeading.text = self.nameForButton;
+    if (![self.controlValue.text isEqualToString:value]) self.controlValue.text = value;
+    if (entry && !self.entryMinus) {
+        self.entryMinus = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+        self.entryPlus = [[[UILabel alloc] initWithFrame:CGRectZero] autorelease];
+        self.entryMinus.text = @"-";
+        self.entryPlus.text = @"+";
+        for (UILabel *label in @[self.entryMinus, self.entryPlus]) {
+            label.userInteractionEnabled = NO;
+            label.textAlignment = NSTextAlignmentCenter;
+            label.textColor = [UIColor blackColor];
+            label.layer.borderColor = [UIColor blackColor].CGColor;
+            label.layer.borderWidth = 1;
+            label.layer.cornerRadius = 5;
+            [self addSubview:label];
+        }
+        self.controlValue.layer.borderColor = [UIColor blackColor].CGColor;
+        self.controlValue.layer.borderWidth = 1;
+        self.controlValue.layer.cornerRadius = 5;
+        self.controlValue.backgroundColor = [UIColor colorWithWhite:1 alpha:0.15 * CGColorGetAlpha(self.selectedColor.CGColor)];
+    }
+    self.accessibilityLabel = self.nameForButton;
+    self.accessibilityValue = value;
+    self.accessibilityHint = entry ? @"Left decreases, center edits, right increases" :
+        self.usesMenu ? @"Tap to choose" : @"Drag to adjust, double tap to edit";
+    [self setNeedsLayout];
+}
+
+- (void)displayNentryValue:(CGFloat)value unit:(NSString *)unit {
+    if (!isfinite(value)) return;
+    NSString *text = [NSString stringWithFormat:@"%.4g%@%@", (double)value, unit.length ? @" " : @"", unit ?: @""];
+    [self displayControlValue:text entry:!self.usesKnob];
+}
+
+- (void)configureMeterStyle:(NSString *)style unit:(NSString *)unit {
+    BOOL meter = [self.customButtonType isEqualToString:@"hbargraph"] ||
+                 [self.customButtonType isEqualToString:@"vbargraph"];
+    if (!meter || (![style isEqualToString:@"led"] && ![style isEqualToString:@"numerical"])) {
+        return;
+    }
+    self.meterStyle = style;
+    self.meterUnit = unit ?: @"";
+    self.userInteractionEnabled = NO;
+    if ([style isEqualToString:@"numerical"]) {
+        self.titleLabel.numberOfLines = 2;
+        self.titleLabel.textAlignment = NSTextAlignmentCenter;
+        self.titleLabel.lineBreakMode = NSLineBreakByClipping;
+        self.titleLabel.adjustsFontSizeToFitWidth = YES;
+    }
+    ((CALayer *)objc_getAssociatedObject(self, "gradientLayerX")).hidden = YES;
+    ((CALayer *)objc_getAssociatedObject(self, "gradientLayerY")).hidden = YES;
+    if ([style isEqualToString:@"led"]) {
+        // Bargraphs install a gray background image; clearing only the color
+        // leaves that image visible behind an otherwise transparent LED.
+        [self setBackgroundImage:nil forState:UIControlStateNormal];
+        self.backgroundColor = [UIColor clearColor];
+        self.meterIndicator = [CAShapeLayer layer];
+        [self.layer insertSublayer:self.meterIndicator below:self.titleLabel.layer];
+    }
+}
+
+- (void)updateMeterRawValue:(CGFloat)value minimum:(CGFloat)minimum maximum:(CGFloat)maximum {
+    if (!isfinite(value) || !isfinite(minimum) || !isfinite(maximum)) return;
+    CGFloat level = maximum > minimum ? MIN(MAX((value - minimum) / (maximum - minimum), 0), 1) : 0;
+    if (self.meterStyle.length == 0) {
+        [self updateBargraphWithValue:level];
+        return;
+    }
+    self.meterLevel = level;
+    self.accessibilityLabel = self.nameForButton;
+    self.accessibilityValue = [NSString stringWithFormat:@"%.4g%@%@", (double)value,
+        self.meterUnit.length ? @" " : @"", self.meterUnit];
+    if (self.meterIndicator) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.meterIndicator.fillColor = [self.selectedColor colorWithAlphaComponent:
+            CGColorGetAlpha(self.selectedColor.CGColor) * level].CGColor;
+        [CATransaction commit];
+        [self setNeedsLayout];
+    }
+    if ([self.meterStyle isEqualToString:@"numerical"]) {
+        NSString *title = [NSString stringWithFormat:@"%@\n%.4g%@%@", self.nameForButton,
+                           (double)value, self.meterUnit.length ? @" " : @"", self.meterUnit];
+        if (![[self titleForState:UIControlStateNormal] isEqualToString:title]) {
+            [self setTitle:title forState:UIControlStateNormal];
+        }
+    }
+    [self setNeedsDisplay];
+}
+
+- (CGRect)titleRectForContentRect:(CGRect)contentRect {
+    if ([self.meterStyle isEqualToString:@"numerical"] || self.usesKnob || [self.customButtonType isEqualToString:@"nentry"]) {
+        CGFloat padding = MIN(12.0, MIN(contentRect.size.width, contentRect.size.height) * 0.1);
+        return CGRectInset(contentRect, padding, padding);
+    }
+    return [super titleRectForContentRect:contentRect];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.controlHeading) {
+        CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+        CGFloat pad = MIN(10, MIN(w, h) * 0.08);
+        CGFloat headingY = self.usesKnob ? h * 0.01 : pad;
+        CGFloat headingH = self.usesKnob ? h * 0.18 : h * 0.30;
+        self.controlHeading.frame = CGRectMake(pad, headingY, MAX(0, w - 2 * pad), headingH);
+        CGFloat fontLineRatio = [UIFont boldSystemFontOfSize:10].lineHeight / 10.0;
+        CGFloat headingFont = self.usesKnob ? MAX(1, headingH * 0.94 / fontLineRatio)
+                                          : MAX(1, MIN(16, headingH * 0.70));
+        CGFloat valueY = self.usesKnob ? h * 0.85 : h * 0.40;
+        CGFloat valueH = MAX(0, h - valueY - (self.usesKnob ? h * 0.01 : pad));
+        CGFloat left = self.entryMinus ? w * 0.25 + pad * 0.5 : pad;
+        CGFloat valueW = self.entryMinus ? w * 0.5 - pad : w - 2 * pad;
+        self.controlValue.frame = CGRectMake(left, valueY, MAX(0, valueW), valueH);
+        CGFloat valueFont = self.usesKnob ? MAX(1, valueH * 0.94 / fontLineRatio)
+                                        : MAX(1, MIN(24, MIN(valueH * 0.65, valueW * 0.16)));
+        if (self.usesKnob) {
+            self.controlHeading.textColor = [UIColor blackColor];
+            self.controlValue.textColor = [UIColor blackColor];
+        }
+        if (self.entryMinus) {
+            self.entryMinus.frame = CGRectMake(pad, valueY, MAX(0, w * 0.25 - 2 * pad), valueH);
+            self.entryPlus.frame = CGRectMake(w * 0.75 + pad, valueY, MAX(0, w * 0.25 - 2 * pad), valueH);
+        }
+        SHCFitLabel(self.controlHeading, headingFont, self.usesMenu);
+        SHCFitLabel(self.controlValue, valueFont);
+        SHCFitLabel(self.entryMinus, 28);
+        SHCFitLabel(self.entryPlus, 28);
+    }
+    if (self.radioScroll) {
+        BOOL horizontal = [self.customButtonType isEqualToString:@"hslider"];
+        CGFloat width = horizontal ? MAX(88, self.bounds.size.width / MAX(1, self.enumLabels.count)) : self.bounds.size.width;
+        CGFloat height = horizontal ? MAX(44, self.bounds.size.height) : MAX(44, self.bounds.size.height / MAX(1, self.enumLabels.count));
+        self.radioScroll.frame = self.bounds;
+        for (UIButton *option in self.radioScroll.subviews) {
+            if (![option isKindOfClass:[UIButton class]]) continue;
+            option.frame = CGRectMake(horizontal ? option.tag * width : 0,
+                                      horizontal ? 0 : option.tag * height, width, height);
+            // Use the cell, not the title's intrinsic frame: fitting against
+            // an already-small title frame would keep shrinking the font.
+            CGFloat preferred = MAX(1, MIN(width * 0.23, height * 0.40));
+            SHCFitLabel(option.titleLabel, preferred, NO,
+                        CGSizeMake(MAX(0, width - 16), MAX(0, height - 8)));
+        }
+        self.radioScroll.contentSize = CGSizeMake(horizontal ? width * self.enumLabels.count : width,
+                                                  horizontal ? height : height * self.enumLabels.count);
+    }
+    if ([self.meterStyle isEqualToString:@"led"]) {
+        CGFloat shortest = MIN(self.bounds.size.width, self.bounds.size.height);
+        SHCFitLabel(self.titleLabel, shortest * 0.24, NO,
+                    CGSizeMake(self.bounds.size.width * 0.8, self.bounds.size.height * 0.8));
+    } else if ([self.meterStyle isEqualToString:@"numerical"]) {
+        // Fit both lines together; UILabel's width shrinking alone is insufficient.
+        CGRect textRegion = [self titleRectForContentRect:self.bounds];
+        CGFloat available = MAX(0, textRegion.size.height);
+        // Match the hierarchy of interactive labels rather than filling a tall
+        // two-line meter with oversized text (e.g. the radio Sum display).
+        CGFloat size = MIN(available * 0.27, textRegion.size.width * 0.18);
+        for (NSString *line in [self.titleLabel.text componentsSeparatedByString:@"\n"]) {
+            CGFloat width = [line sizeWithAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:MAX(0.1, size)]}].width;
+            if (width > textRegion.size.width * 0.96)
+                size *= textRegion.size.width * 0.96 / width;
+        }
+        CGFloat finalSize = MAX(0.1, size);
+        if (fabs(self.titleLabel.font.pointSize - finalSize) > 0.05) {
+            self.titleLabel.font = [UIFont boldSystemFontOfSize:finalSize];
+        }
+    } else if ([self.customButtonType isEqualToString:@"hbargraph"] ||
+               [self.customButtonType isEqualToString:@"vbargraph"]) {
+        CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+        CGFloat padding = MIN(10, MIN(w, h) * 0.08);
+        CGFloat preferred = MIN(w, h) * 0.34;
+        SHCFitLabel(self.titleLabel, preferred, NO,
+                    CGSizeMake(MAX(0, w - 2 * padding), MAX(0, h - 2 * padding)));
+    }
+    if (!self.meterIndicator) return;
+    if (self.usesKnob) {
+        // Reserve top/bottom bands for text; maximize the arc inside the middle.
+        CGFloat shortest = MIN(self.bounds.size.width * 0.94, self.bounds.size.height * 0.64);
+        CGFloat thickness = MAX(1, shortest * 0.20);
+        CGFloat radius = MAX(0, (shortest - thickness) * 0.5);
+        CGPoint center = CGPointMake(CGRectGetMidX(self.bounds), self.bounds.size.height * 0.52);
+        UIBezierPath *arc = [UIBezierPath bezierPathWithArcCenter:center radius:radius
+            startAngle:M_PI * 0.75 endAngle:M_PI * (0.75 + 1.5 * self.knobValue) clockwise:YES];
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.meterIndicator.frame = self.bounds;
+        self.meterIndicator.lineWidth = thickness;
+        self.meterIndicator.path = arc.CGPath;
+        [CATransaction commit];
+        return;
+    }
+    CGFloat diameter = MIN(self.bounds.size.width, self.bounds.size.height) * 0.7;
+    CGRect circle = CGRectMake((self.bounds.size.width - diameter) / 2,
+                               (self.bounds.size.height - diameter) / 2, diameter, diameter);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.meterIndicator.frame = self.bounds;
+    self.meterIndicator.path = [UIBezierPath bezierPathWithOvalInRect:circle].CGPath;
+    [CATransaction commit];
+}
+
 - (void)updateBargraphWithValue:(CGFloat)ButtonValue {
+    if (self.meterStyle.length > 0) {
+        return;
+    }
+    if (!isfinite(ButtonValue)) return;
+    self.meterLevel = MIN(MAX(ButtonValue, 0), 1);
     // Ensure the button is of type 'vumeter'
     if ([self.customButtonType isEqual:@"hbargraph"]) {
         // Retrieve the gradient layer
@@ -956,19 +1411,19 @@
             [self.selectedColor getRed:&red green:&green blue:&blue alpha:&alpha];
             
             // Define colors for the gradient
-            UIColor *startColor = [UIColor colorWithRed:0.25 green:0.25 blue:0.25 alpha:0.0];  // Gray base color
+            UIColor *startColor = [UIColor colorWithWhite:0.25 alpha:0];
             
             // Adjust end color based on the value (scale between 0 to 1)
-            CGFloat endAlpha = normalizedX*alpha; // Set alpha based on the current value
-            UIColor *endColor = [self.selectedColor colorWithAlphaComponent:endAlpha]; // Adjust selected color based on value
+            UIColor *endColor = [self.selectedColor colorWithAlphaComponent:normalizedX * alpha];
             
-            // Apply colors to gradient layer
+            // Preserve the original iOS level-dependent gradient.
+            [CATransaction begin];
+            [CATransaction setAnimationDuration:0.001];
             gradientLayer.colors = @[(__bridge id)startColor.CGColor, (__bridge id)endColor.CGColor];
             
             // Optional: Add animation for smooth transition
-            [CATransaction begin];
-            [CATransaction setAnimationDuration:0.001];
-            gradientLayer.locations = @[@(0.0), @(1.0-normalizedX)];
+            gradientLayer.locations = @[@0, @(1.0 - normalizedX)];
+            gradientLayer.frame = self.bounds;
             [CATransaction commit];
         }
     } else if ([self.customButtonType isEqualToString:@"vbargraph"]) {
@@ -984,26 +1439,30 @@
             [self.selectedColor getRed:&red green:&green blue:&blue alpha:&alpha];
             
             // Define colors for the gradient
-            UIColor *startColor = [UIColor colorWithRed:0.25 green:0.25 blue:0.25 alpha:0.0];  // Gray base color
+            UIColor *startColor = [UIColor colorWithWhite:0.25 alpha:0];
             
             // Adjust end color based on the value (scale between 0 to 1)
-            CGFloat endAlpha = (normalisedY)*alpha; // Set alpha based on the current value
-            UIColor *endColor = [self.selectedColor colorWithAlphaComponent:endAlpha]; // Adjust selected color based on value
+            UIColor *endColor = [self.selectedColor colorWithAlphaComponent:normalisedY * alpha];
             
-            // Apply colors to gradient layer
+            // Preserve the original iOS level-dependent gradient.
+            [CATransaction begin];
+            [CATransaction setAnimationDuration:0.001];
             gradientLayer.colors = @[(__bridge id)startColor.CGColor, (__bridge id)endColor.CGColor];
             
             // Optional: Add animation for smooth transition
-            [CATransaction begin];
-            [CATransaction setAnimationDuration:0.001];
             //gradientLayer.locations = @[@(1.0-normalisedY),@(1.0)];
-            gradientLayer.locations = @[@(0.0),@(1.0-normalisedY)];
+            gradientLayer.locations = @[@0, @(1.0 - normalisedY)];
+            gradientLayer.frame = self.bounds;
             [CATransaction commit];
         }
     }
 }
 
 - (void)updateTouchUIWithValue:(NSArray*)ButtonValues {
+    if (self.usesKnob) {
+        [self configureKnobWithValue:[ButtonValues.firstObject doubleValue]];
+        return;
+    }
     
     //
     if ([self.customButtonType isEqual:@"hslider"]) {

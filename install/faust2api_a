@@ -14,6 +14,8 @@ LOG="/dev/null"
 # exit if a command fails
 set -e
 
+. faustpath
+
 # global option variables
 ANDROID="0"
 IOS="0"
@@ -196,15 +198,15 @@ elif [ $ANDROIDMOTION -eq 1 ]; then
     JAVAFOLDER="$APIFOLDER/java"
     mkdir $CPPFOLDER
     mkdir $JAVAFOLDER
-    cp -r /usr/local/share/faust/api-allen/motion/android/jni/*.java $JAVAFOLDER
+    cp -r "$FAUSTLIB/api-allen/motion/android/jni/"*.java $JAVAFOLDER
     if [ -n "$PACKAGENAME" ]; then
 	PACKAGENAME="$PACKAGENAME.DspFaust"
 	sed -i "s/com.DspFaust/$PACKAGENAME/g" $JAVAFOLDER/*.java
     fi
-    cp -r /usr/local/share/faust/api-allen/motion/DspFaust.h $CPPFOLDER
-    cp -r /usr/local/share/faust/api-allen/motion/android/jni/java_interface_wrap.cpp $CPPFOLDER
+    cp -r "$FAUSTLIB/api-allen/motion/DspFaust.h" $CPPFOLDER
+    cp -r "$FAUSTLIB/api-allen/motion/android/jni/java_interface_wrap.cpp" $CPPFOLDER
     if [ "$OSCCTRL" = "1" ]; then
-    faust $OPTIONS -i -a api-allen/motion/DspFaust.cpp "$FILE" -o "$CPPFOLDER/DspFaust.cpp" || exit
+    faust $OPTIONS -i -a "$FAUSTLIB/api-allen/motion/DspFaust.cpp" "$FILE" -o "$CPPFOLDER/DspFaust.cpp" || exit
     echo "#define OSCCTRL 1" | cat - "$CPPFOLDER/DspFaust.cpp" > temp && mv temp "$CPPFOLDER/DspFaust.cpp"
     if [ "$OSCMODE" = "2" ]; then
  echo "#define OSCALIAS 1" | cat - "$CPPFOLDER/DspFaust.cpp" > temp && mv temp "$CPPFOLDER/DspFaust.cpp"
@@ -224,7 +226,7 @@ elif [ $ANDROIDMOTION -eq 1 ]; then
     fi
     echo "#define ANDROID_DRIVER 1" | cat - "$CPPFOLDER/DspFaust.cpp" > temp && mv temp "$CPPFOLDER/DspFaust.cpp"
     else
-    faust $OPTIONS -i -a api-allen/motion/DspFaust.cpp "$FILE" -o "$CPPFOLDER/DspFaust.cpp" || exit
+    faust $OPTIONS -i -a "$FAUSTLIB/api-allen/motion/DspFaust.cpp" "$FILE" -o "$CPPFOLDER/DspFaust.cpp" || exit
     if [ "$SOUNDFILE" = "1" ]; then
  echo "#define SOUNDFILE 1" | cat - "$CPPFOLDER/DspFaust.cpp" > temp && mv temp "$CPPFOLDER/DspFaust.cpp"
  if [ $PLATFORM = "Darwin" ]; then
@@ -305,11 +307,11 @@ elif [ $IOS -eq 1 ]; then
 
 elif [ $IOSMOTION -eq 1 ]; then
     echo "Your dsp-faust.zip API package for iOS-MOTION is being created"
-    cp -r /usr/local/share/faust/api-allen/motion/DspFaust.h $APIFOLDER
+    cp -r "$FAUSTLIB/api-allen/motion/DspFaust.h" $APIFOLDER
     echo "#include <string>" | cat - "$APIFOLDER/DspFaust.h" > temp && mv temp "$APIFOLDER/DspFaust.h"
     echo "#include <vector>" | cat - "$APIFOLDER/DspFaust.h" > temp && mv temp "$APIFOLDER/DspFaust.h"
     if [ "$OSCCTRL" = "1" ]; then
-    faust $OPTIONS -i -a api-allen/motion/DspFaust.cpp "$FILE" -o "$APIFOLDER/DspFaust.cpp" || exit
+    faust $OPTIONS -i -a "$FAUSTLIB/api-allen/motion/DspFaust.cpp" "$FILE" -o "$APIFOLDER/DspFaust.cpp" || exit
     echo "#define OSCCTRL 1" | cat - "$APIFOLDER/DspFaust.cpp" > temp && mv temp "$APIFOLDER/DspFaust.cpp"
     if [ "$OSCMODE" = "2" ]; then
     echo "#define OSCALIAS 1" | cat - "$APIFOLDER/DspFaust.cpp" > temp && mv temp "$APIFOLDER/DspFaust.cpp"
@@ -328,7 +330,7 @@ elif [ $IOSMOTION -eq 1 ]; then
 	  echo "#define MIDI_SUPPORT 1" | cat - "$APIFOLDER/DspFaust.cpp" > temp && mv temp "$APIFOLDER/DspFaust.cpp"
     fi
     else
-      faust $OPTIONS -i -a api-allen/motion/DspFaust.cpp "$FILE" -o "$APIFOLDER/DspFaust.cpp" || exit
+      faust $OPTIONS -i -a "$FAUSTLIB/api-allen/motion/DspFaust.cpp" "$FILE" -o "$APIFOLDER/DspFaust.cpp" || exit
     echo "#define IOS_DRIVER 1" | cat - "$APIFOLDER/DspFaust.cpp" > temp && mv temp "$APIFOLDER/DspFaust.cpp"
     echo "#define TARGET_OS_IPHONE 1" | cat - "$APIFOLDER/DspFaust.cpp" > temp && mv temp "$APIFOLDER/DspFaust.cpp"
     if [ "$SOUNDFILE" = "1" ]; then

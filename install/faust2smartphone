@@ -68,8 +68,8 @@ echoVersion ()
 	echo "===================================="
 	echo "- faust2smartphone(SHC) -"
 	echo "===================================="
-	echo "-     Version: 1.007    -"
-	echo "_2026.04_ UI/sndfile/iOS UPDATE _"
+	echo "-     Version: 1.008    -"
+	echo "_2026.11_ SHCUI V1 and Motion update _"
 	echo "===================================="
 }
 
@@ -501,6 +501,13 @@ elif [ $IOSPLUGIN -eq 1 ]; then
 	rm -r "$BUILDDIR/dsp-faust"
 
 elif [ $IOSMOTION -eq 1 ]; then
+    # The archive is needed only when the generated DSP uses SoundUI.
+    PROJECT="$BUILDDIR/iOS.xcodeproj/project.pbxproj"
+    SNDFILE_LDFLAGS=""
+    if [ "$SOUNDFILE" = "1" ]; then
+        SNDFILE_LDFLAGS="iOS/ios-libsndfile.a"
+    fi
+    sed -i '' "s|SHC_SNDFILE_LDFLAGS = .*;|SHC_SNDFILE_LDFLAGS = \"$SNDFILE_LDFLAGS\";|" "$PROJECT"
 	if [ "$SOUNDFILE" = "1" ]; then
 		echo "Adding DSP with soundfile support to the motion support app" > $LOG
 		faust2api_a $OPTIONS -iosmotion -soundfile -nodoc "$FILE" > $LOG

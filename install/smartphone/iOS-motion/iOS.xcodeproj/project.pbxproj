@@ -556,7 +556,7 @@
 				GCC_WARN_ABOUT_MISSING_PROTOTYPES = NO;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = "";
 				MACH_O_TYPE = mh_execute;
 				OTHER_CFLAGS = "";
@@ -586,7 +586,7 @@
 				GCC_WARN_ABOUT_MISSING_PROTOTYPES = NO;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 8.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = "";
 				MACH_O_TYPE = mh_execute;
 				OTHER_CFLAGS = "";
@@ -622,13 +622,14 @@
 					/opt/homebrew/include,
 				);
 				INFOPLIST_FILE = "$(SRCROOT)/iOS/Info.plist";
-				IPHONEOS_DEPLOYMENT_TARGET = 9.3;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/osclib/faust",
 					"$(PROJECT_DIR)/osclib",
 					"$(PROJECT_DIR)/osclib/oscpack",
 				);
-				OTHER_LDFLAGS = "iOS/ios-libsndfile.a";
+				OTHER_LDFLAGS = "$(SHC_SNDFILE_LDFLAGS)";
+				SHC_SNDFILE_LDFLAGS = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.AllenSmartFaust;
 				PRODUCT_MODULE_NAME = "$(TARGET_NAME)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -659,13 +660,14 @@
 					/opt/homebrew/include,
 				);
 				INFOPLIST_FILE = "$(SRCROOT)/iOS/Info.plist";
-				IPHONEOS_DEPLOYMENT_TARGET = 9.3;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LIBRARY_SEARCH_PATHS = (
 					"$(PROJECT_DIR)/osclib/faust",
 					"$(PROJECT_DIR)/osclib",
 					"$(PROJECT_DIR)/osclib/oscpack",
 				);
-				OTHER_LDFLAGS = "/usr/local/lib/ios-libsndfile.a";
+				OTHER_LDFLAGS = "$(SHC_SNDFILE_LDFLAGS)";
+				SHC_SNDFILE_LDFLAGS = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.AllenSmartFaust;
 				PRODUCT_MODULE_NAME = "$(TARGET_NAME)";
 				PRODUCT_NAME = "$(TARGET_NAME)";

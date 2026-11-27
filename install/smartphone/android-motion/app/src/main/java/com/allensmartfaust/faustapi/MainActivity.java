@@ -69,11 +69,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Timer;
-import java.util.TimerTask;
 
 import static android.R.color.white;
-import static java.lang.Math.sqrt;
 
 // For audio input request permission
 //import android.support.v4.app.ActivityCompat;
@@ -100,15 +97,27 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     private ImageView touche;
     private Button prevCue, nextCue, initCue, setMotion , defaultParams, setOSC, setRef;
 
-    ScrollView scrollView;
+    FrameLayout shcuiHost;
     CustomTabView touchUItabView;
-    private List<CustomButton> customBargraphs = new ArrayList<>(); // Declare CustomButton list
+    private ShcuiControls shcuiControls;
+    private final ArrayList<CustomButton> shcuiButtons = new ArrayList<>();
+    private final android.os.Handler shcuiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean foreground;
+    private final Runnable refreshShcui = new Runnable() {
+        @Override public void run() {
+            if (!foreground) return;
+            if (dspFaust != null && dspFaust.isRunning() && !settingsOpen) {
+                updateGUI();
+                if (shcuiControls != null) shcuiControls.refresh();
+            }
+            shcuiHandler.postDelayed(this, 33);
+        }
+    };
     boolean newCueIsOn, newCounterIsOn;
 
     private CheckBox setParams, settings;
     private RadioGroup radioGroup;
 
-    int scrWidth = 0,scrHeight= 0;
 
     int SR = 44100;
     int blockSize = 256;
@@ -131,7 +140,13 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     float[] rotationMatrix = new float[9];
     float[] mOrientation = new float[3];
     float[] mQuaternion = new float[4];
-    float[] referenceRotationMatrix = new float[9];
+    private final ShcMotionPose motionPose = new ShcMotionPose();
+    private boolean framePending = true;
+    private boolean haveRotation;
+    private boolean haveLinearSensor;
+    private boolean settingsOpen;
+    private boolean bindingsReady;
+    private int screenTouch = -1;
 
     String oscAddress;
     int oscInPort;
@@ -176,10 +191,6 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     boolean quaternionzIsOn;
 
     float magnetic;
-    float magneticNormal;
-    float magneticNew;
-    float magneticDeg;
-    float magneticBinaural;
     float offset;
 
     boolean cueIsOn;
@@ -237,12 +248,16 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        if (Build.VERSION.SDK_INT >= 23 && !isRecordPermissionGranted()){
+        if (Build.VERSION.SDK_INT >= 23 && !isRecordPermissionGranted()) {
             requestRecordPermission();
-        } else {
-            permissionToRecordAccepted = true;
-            createFaust();
+            return;
         }
+        initializePerformanceView();
+    }
+
+    private void initializePerformanceView() {
+        permissionToRecordAccepted = true;
+        createFaust();
 
         // check if audio files were saved in internal storage
           String[] internalStorageList = getFilesDir().list();
@@ -339,8 +354,6 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
         DisplayMetrics outMetrics = new DisplayMetrics();
         display.getMetrics(outMetrics);
 
-        scrWidth  = getWindowManager().getDefaultDisplay().getWidth();
-        scrHeight = getWindowManager().getDefaultDisplay().getHeight();
 
         float density  = getResources().getDisplayMetrics().density;
         float dpHeight = outMetrics.heightPixels / density;
@@ -352,17 +365,6 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
 
         // Calculate sensor update interval to match iOS behavior
         calculateSensorUpdateInterval();
-
-        if (sensorManager!=null) {
-            sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                    Sensor.TYPE_ACCELEROMETER), sensorUpdateIntervalMicros);
-
-            sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                    Sensor.TYPE_GYROSCOPE), sensorUpdateIntervalMicros);
-
-            sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                    Sensor.TYPE_ROTATION_VECTOR), sensorUpdateIntervalMicros);
-        }
 
         touche = (ImageView) findViewById(R.id.touche);
 
@@ -378,9 +380,9 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
         tips = (TextView) findViewById(R.id.tips);
         appName = (TextView) findViewById(R.id.appName);
 
-        cue.setText(cueList.get(cueIndex));
-        cueNext.setText(cueList.get(cueIndexNext));
-        tips.setText(tipsList.get(cueIndex));
+        if (!cueList.isEmpty()) cue.setText(cueList.get(cueIndex));
+        if (cueList.size() > cueIndexNext) cueNext.setText(cueList.get(cueIndexNext));
+        if (!tipsList.isEmpty()) tips.setText(tipsList.get(cueIndex));
 
         //appName.setText(getApplicationContext().getPackageName().replace("com."," ").concat(" | Grame"));
         displayTitle();
@@ -405,8 +407,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
         });
 
 
-        // Create a ScrollView
-        scrollView = (ScrollView) findViewById(R.id.transparent_scrollview);
+        shcuiHost = (FrameLayout) findViewById(R.id.transparent_scrollview);
 
         final View settingsLayoutRoot = findViewById(R.id.settings_layout_root);
         settingsLayoutRoot.setBackgroundColor(Color.argb(100,0,0,0));
@@ -663,185 +664,163 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
             }
         });
 
-        new Timer().schedule(new TimerTask() {
-            @Override
-            public void run() {
-                initFrame();
-            }
-        }, 2000);
 
 
         // Add a view tree observer to your view
-        scrollView.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+        shcuiHost.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
             @Override
             public void onGlobalLayout() {
                 // Remove the listener to avoid multiple calls
-                scrollView.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                shcuiHost.getViewTreeObserver().removeOnGlobalLayoutListener(this);
 
-                // Get the width of the view
-                int widthView = scrollView.getWidth();
-                // Get the width of the view
-                int heightView = scrollView.getHeight();
-                int buttonHeight = 130;
-
-                heightView = heightView - buttonHeight;
-
-                // Do something with the width
-                // Handle button click
-                System.out.println("scrollView.getWidth() " + scrollView.getWidth() + "scrollView.getHeight() " + scrollView.getHeight());
-
-
-                touchUItabView = new CustomTabView(scrollView.getContext());
-
-                scrollView.addView(touchUItabView);
+                shcuiControls = new ShcuiControls(MainActivity.this, dspFaust);
+                shcuiControls.setActive(foreground);
+                ShcuiLabelSnapshot labels = ShcuiLabelSnapshot.parse(dspFaust.getJSONUI());
+                touchUItabView = new CustomTabView(shcuiHost.getContext());
+                shcuiHost.addView(touchUItabView, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
                 // Preset array of button names
-                String[] typeButtonNames = {"button", "checkbox", "trigCue", "nextCue", "prevCue", "initCue", "setRef", "hslider", "vslider", "trigCounter", "pad", "hbargraph", "vbargraph"};
+                String[] typeButtonNames = {"button", "checkbox", "trigCue", "nextCue", "prevCue", "initCue", "setRef", "hslider", "vslider", "trigCounter", "pad", "hbargraph", "vbargraph", "nentry"};
 
+                java.util.HashSet<String> addresses = new java.util.HashSet<>();
+                for (int i = 0; i < dspFaust.getParamsCount(); i++) addresses.add(dspFaust.getParamAddress(i));
                 for (int i = 0; i < dspFaust.getParamsCount(); i++) {
                     String dataParamMotionButton = dspFaust.getMetadata(i, "SHCUI");
 
-                    if (dataParamMotionButton != null) {
+                    if (TextUtils.isEmpty(dataParamMotionButton)) continue;
+                    String[] components = dataParamMotionButton.trim().split("\\s+");
+                    if (components.length != 10) {
+                        Log.w("SHCUI", "Incorrect metadata format: " + dataParamMotionButton);
+                        continue;
+                    }
+                    String buttonType = components[1];
+                    if (!Arrays.asList(typeButtonNames).contains(buttonType)) {
+                        Log.w("SHCUI", "Unknown control type: " + buttonType);
+                        continue;
+                    }
 
-                        if (!dataParamMotionButton.isEmpty()) {
-                        String[] components = dataParamMotionButton.split(" ");
-                        if (components.length == 10) {
-                            // Extract the values
-                            String buttonType = components[1];
-                            // Check if buttonName is in the preset array
-                            if (!Arrays.asList(typeButtonNames).contains(buttonType)) {
-                                // Button name is not in the preset array
-                                Log.d("UI TYPE", "is not valid");
-                                tips.setText("UI TYPE is not valid"); // or handle the error as needed
-                                return;
-                            }
-
-                            if (buttonType.equals("trigCue")) {
-                                newCueIsOn = true;
-                            }
-
-                            if (buttonType.equals("trigCounter")) {
-                                newCounterIsOn = true;
-                            }
-
-                            // Extract the values
-                            String tabViewName = components[0];
-                            int x = Integer.parseInt(components[2]);
-                            int y = Integer.parseInt(components[3]);
-                            int width = Integer.parseInt(components[4]);
-                            int height = Integer.parseInt(components[5]);
-                            int colorR = Integer.parseInt(components[6]);
-                            int colorG = Integer.parseInt(components[7]);
-                            int colorB = Integer.parseInt(components[8]);
-                            int colorA = Integer.parseInt(components[9]);
-
-                            // Now you have the button name and the coordinates (x, y) and size (width, height) (R G B)
-                            // Convert the const char* parameter to an NSString
-                            String[] parts = dspFaust.getParamAddress(i).split("/");
-                            String lastElement = parts[parts.length - 1];
-                            String paramShortName = new String(lastElement);
-                            //String paramShortName = new String(dspFaust.getParamShortName(i));
-                            // Convert the const char* parameter to an NSString
-                            String paramPath = new String(dspFaust.getParamAddress(i));
-
-                            // current init value scale to 0-1
-                            ArrayList<Float> initValues = new ArrayList<>();
-
-                            if (buttonType.equals("pad")) {
-                                String padXPath = paramPath + "_X";
-                                String padYPath = paramPath + "_Y";
-                                float initValueX = scaleBackValue(dspFaust.getParamValue(padXPath), dspFaust.getParamMin(padXPath), dspFaust.getParamMax(padXPath));
-                                initValues.add(initValueX);
-                                float initValueY = scaleBackValue(dspFaust.getParamValue(padYPath), dspFaust.getParamMin(padYPath), dspFaust.getParamMax(padYPath));
-                                initValues.add(initValueY);
-                            } else {
-                                float initValue = scaleBackValue(dspFaust.getParamValue(i), dspFaust.getParamMin(i), dspFaust.getParamMax(i));
-                                initValues.add(initValue);
-                                //Log.d(buttonType, initValues.toString());
-                                //Log.d(buttonType, "init is: " + initValues);
-                            }
-
-                            CustomButton touchUI = CustomButtonFactory.createButtonWithParams(
-                                    scrollView.getContext(), buttonType, x*widthView/100, y*heightView/100, width*widthView/100, height*heightView/100, paramShortName, paramPath, i,
-                                    Color.argb(colorA, colorR, colorG, colorB), initValues);
-
-                            touchUItabView.addTab(tabViewName, touchUI);
-
-                            if (buttonType.equals("hbargraph")) {
-                                customBargraphs.add(touchUI);
-                            }
-                            if (buttonType.equals("vbargraph")) {
-                                customBargraphs.add(touchUI);
-                            }
-                            if (buttonType.equals("trigCue")) {
-                                touchUI.setOnClickListener(new CustomButton.OnClickListener() {
-                                    @Override
-                                    public void onClick(CustomButton button) {
-                                        Log.d("CustomButton", "TRIG CUE Button clicked");
-                                        // Log other relevant information
-                                        goCue();
-                                    }
-                                });
-                            }
-                            if (buttonType.equals("nextCue")) {
-                                touchUI.setOnClickListener(new CustomButton.OnClickListener() {
-                                    @Override
-                                    public void onClick(CustomButton button) {
-                                        Log.d("CustomButton", "Next CUE Button clicked");
-                                        // Log other relevant information
-                                        nextCue();
-                                    }
-                                });
-                            }
-                            if (buttonType.equals("prevCue")) {
-                                touchUI.setOnClickListener(new CustomButton.OnClickListener() {
-                                    @Override
-                                    public void onClick(CustomButton button) {
-                                        Log.d("CustomButton", "Prev CUE Button clicked");
-                                        // Log other relevant information
-                                        prevCue();
-                                    }
-                                });
-                            }
-                            if (buttonType.equals("initCue")) {
-                                touchUI.setOnClickListener(new CustomButton.OnClickListener() {
-                                    @Override
-                                    public void onClick(CustomButton button) {
-                                        Log.d("CustomButton", "Init CUE Button clicked");
-                                        // Log other relevant information
-                                        initCue();
-                                    }
-                                });
-                            }
-                            if (buttonType.equals("setRef")) {
-                                touchUI.setOnClickListener(new CustomButton.OnClickListener() {
-                                    @Override
-                                    public void onClick(CustomButton button) {
-                                        Log.d("CustomButton", "setRef Button clicked");
-                                        // Log other relevant information
-                                        initFrame();
-                                    }
-                                });
-                            }
-
-                            //customTabView.setContentViewWithButtonType(buttonType, x, y, width, height, paramShortName, paramPath, i, colorR, colorG, colorB, colorA, initValues, tabViewName);
-                        } else {
-                            // Handle incorrect format
-                            Log.d("Incorrect format", dataParamMotionButton);
-                            tips.setText("Incorrect MotionButton metadata format");
-                            return;
+                    String tabViewName = components[0];
+                    int[] values = new int[8];
+                    try {
+                        for (int field = 0; field < values.length; field++) {
+                            values[field] = Integer.parseInt(components[field + 2]);
                         }
+                    } catch (NumberFormatException e) {
+                        Log.w("SHCUI", "Invalid geometry or color: " + dataParamMotionButton);
+                        continue;
+                    }
+                    int[] rect = ShcuiGeometry.percentRect(values[0], values[1], values[2], values[3]);
+                    if (rect == null) continue;
+                    boolean validColor = true;
+                    for (int field = 4; field < values.length; field++) {
+                        validColor &= values[field] >= 0 && values[field] <= 255;
+                    }
+                    if (!validColor) continue;
+
+                    newCueIsOn |= buttonType.equals("trigCue");
+                    newCounterIsOn |= buttonType.equals("trigCounter");
+
+                    // Now you have the button name and the coordinates (x, y) and size (width, height) (R G B)
+                    // Convert the const char* parameter to an NSString
+                    String[] parts = dspFaust.getParamAddress(i).split("/");
+                    String lastElement = parts[parts.length - 1];
+                    String paramShortName = labels.displayName(dspFaust.getParamAddress(i), lastElement);
+                    //String paramShortName = new String(dspFaust.getParamShortName(i));
+                    // Convert the const char* parameter to an NSString
+                    String paramPath = new String(dspFaust.getParamAddress(i));
+
+                    // current init value scale to 0-1
+                    ArrayList<Float> initValues = new ArrayList<>();
+
+                    if (buttonType.equals("pad")) {
+                        String padXPath = paramPath + "_X";
+                        String padYPath = paramPath + "_Y";
+                        if (!addresses.contains(padXPath) || !addresses.contains(padYPath)) {
+                            Log.w("SHCUI", "Ignoring pad with missing axes: " + paramPath);
+                            continue;
+                        }
+                        float initValueX = scaleBackValue(dspFaust.getParamValue(padXPath), dspFaust.getParamMin(padXPath), dspFaust.getParamMax(padXPath));
+                        initValues.add(initValueX);
+                        float initValueY = scaleBackValue(dspFaust.getParamValue(padYPath), dspFaust.getParamMin(padYPath), dspFaust.getParamMax(padYPath));
+                        initValues.add(initValueY);
+                    } else {
+                        float initValue = scaleBackValue(dspFaust.getParamValue(i), dspFaust.getParamMin(i), dspFaust.getParamMax(i));
+                        initValues.add(initValue);
+                        //Log.d(buttonType, initValues.toString());
+                        //Log.d(buttonType, "init is: " + initValues);
                     }
 
+                    CustomButton touchUI = CustomButtonFactory.createButtonWithParams(
+                            shcuiHost.getContext(), buttonType, 0, 0, 0, 0, paramShortName, paramPath, i,
+                            Color.argb(values[7], values[4], values[5], values[6]), initValues);
+
+                    touchUI.shcuiTab = tabViewName;
+                    touchUI.setCounterTipListener(message -> {
+                        if (tabViewName.equals(touchUItabView.getSelectedTab())) tips.setText(message);
+                    });
+                    shcuiButtons.add(touchUI);
+                    touchUItabView.addControl(tabViewName, shcuiControls.add(touchUI, i), rect);
+
+                    if (buttonType.equals("trigCue")) {
+                        touchUI.setOnCustomClickListener(new CustomButton.OnCustomClickListener() {
+                            @Override
+                            public void onClick(CustomButton button) {
+                                Log.d("CustomButton", "TRIG CUE Button clicked");
+                                // Log other relevant information
+                                goCue();
+                            }
+                        });
+                    }
+                    if (buttonType.equals("nextCue")) {
+                        touchUI.setOnCustomClickListener(new CustomButton.OnCustomClickListener() {
+                            @Override
+                            public void onClick(CustomButton button) {
+                                Log.d("CustomButton", "Next CUE Button clicked");
+                                // Log other relevant information
+                                nextCue();
+                            }
+                        });
+                    }
+                    if (buttonType.equals("prevCue")) {
+                        touchUI.setOnCustomClickListener(new CustomButton.OnCustomClickListener() {
+                            @Override
+                            public void onClick(CustomButton button) {
+                                Log.d("CustomButton", "Prev CUE Button clicked");
+                                // Log other relevant information
+                                prevCue();
+                            }
+                        });
+                    }
+                    if (buttonType.equals("initCue")) {
+                        touchUI.setOnCustomClickListener(new CustomButton.OnCustomClickListener() {
+                            @Override
+                            public void onClick(CustomButton button) {
+                                Log.d("CustomButton", "Init CUE Button clicked");
+                                // Log other relevant information
+                                initCue();
+                            }
+                        });
+                    }
+                    if (buttonType.equals("setRef")) {
+                        touchUI.setOnCustomClickListener(new CustomButton.OnCustomClickListener() {
+                            @Override
+                            public void onClick(CustomButton button) {
+                                Log.d("CustomButton", "setRef Button clicked");
+                                // Log other relevant information
+                                initFrame();
+                            }
+                        });
                     }
                 }
 
-                if (!cueIsOn ) {
-                    if (newCueIsOn) {
-                        tips.setText("You're using Cue, but forgot to declare /cue ?");
-                        return;
-                    }
-                }
+                touchUItabView.setupTabButtons();
+                touchUItabView.setOnSelectionChanged(() -> {
+                    shcuiControls.cancelInput();
+                    refreshShcuiTip();
+                });
+
+                if (!cueIsOn && newCueIsOn) Log.w("SHCUI", "Cue controls have no valid /cue entries");
 
 
                 if(cueIsOn && !newCueIsOn && !newCounterIsOn) {
@@ -853,7 +832,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                     cueText.setVisibility(View.VISIBLE);
                     cueNextText.setVisibility(View.VISIBLE);
 
-                    scrollView.setVisibility(View.INVISIBLE);
+                    shcuiHost.setVisibility(View.INVISIBLE);
 
                     //tips.setVisibility(View.VISIBLE);
                 } else {
@@ -865,7 +844,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                     cueText.setVisibility(View.INVISIBLE);
                     cueNextText.setVisibility(View.INVISIBLE);
 
-                    scrollView.setVisibility(View.VISIBLE);
+                    shcuiHost.setVisibility(View.VISIBLE);
                     //tips.setVisibility(View.INVISIBLE);
                 }
 
@@ -885,9 +864,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                 } else {
                     tips.setVisibility(View.INVISIBLE);
                 }
-
-
-
+                refreshShcuiTip();
             }
         });
 
@@ -933,7 +910,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
         for (int i = 0; i < dspFaust.getParamsCount(); i++) {
             //System.out.println(dspFaust.getParamAddress(i));
 
-            String Str = dspFaust.getParamAddress(i);
+            String Str = dspFaust.getParamAddress(i).toLowerCase(java.util.Locale.ROOT);
 
             if (Str.endsWith("/touchgate")) {
                 touchGateIsOn = true;
@@ -959,60 +936,34 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                     String paramMetaString = dspFaust.getMetadata(i, "SHCUI");
 
                     // Split the string by space
-                    String[] components = paramMetaString.split(" ");
-
-                    // Extract the values
-                    String buttonType = components[1];
-
-                    if (!buttonType.equals("trigCue")) {
-                        tips.setText("Cue metadata Only Support 'trigCue' option");
-                        return;
+                    String[] components = paramMetaString.trim().split("\\s+");
+                    if (components.length != 10 || !components[1].equals("trigCue")) {
+                        Log.w("SHCUI", "Ignoring invalid SHCUI presentation for /cue");
                     }
                 }
 
 
-                if (!TextUtils.isEmpty(dspFaust.getMetadata(i, "touchCueManager"))) {
-                    String dataParamMotionCue = dspFaust.getMetadata(i, "touchCueManager");
-                    //  "{1: 'low'; 2:'mid'; 3: 'hi'}";
-
-                    // Remove unnecessary characters
-                    String cleanedString = dataParamMotionCue.replaceAll("[{}']", "");
-
-                    // Split the string into key-value pairs
-                    String[] pairs = cleanedString.split(";");
-
-                    // Iterate through the key-value pairs and add them to the respective arrays
-                    for (String pair : pairs) {
-                        String[] keyValue = pair.split(":");
-                        if (keyValue.length == 2) {
-                            // Get the key and value
-                            String key = keyValue[0].trim();
-                            String rawValue = keyValue[1].trim();
-                            String value = " " + rawValue;
-
-                            // Check if the key is a non-negative integer
-                            try {
-                                int num = Integer.parseInt(key);
-                                if (num >= dspFaust.getParamMin(i) && num <= dspFaust.getParamMax(i)) {
-                                    cueList.add(key);
-                                    tipsList.add("Cue " + key + " Tip: "+ value);
-                                } else {
-                                    // Integer is not within the valid range
-                                    Log.e("Tag", "Invalid integer value: " + num);
-                                    tips.setText("Invalid integer Cue meatadata value");
-                                    return;
-                                }
-                            } catch (NumberFormatException e) {
-                                // Handle incorrect format
-                                Log.e("Tag", "Incorrect format: " + pair);
-                                tips.setText("Incorrect Cue metadata format");
-                                return;
+                String cueMetadata = dspFaust.getMetadata(i, "touchCueManager");
+                if (!TextUtils.isEmpty(cueMetadata)) {
+                    String cleaned = cueMetadata.trim();
+                    if (cleaned.startsWith("{") && cleaned.endsWith("}"))
+                        cleaned = cleaned.substring(1, cleaned.length() - 1);
+                    for (String pair : cleaned.split(";")) {
+                        String[] fields = pair.split(":", 2);
+                        if (fields.length != 2) continue;
+                        try {
+                            int number = Integer.parseInt(fields[0].trim());
+                            String key = Integer.toString(number);
+                            String label = fields[1].trim();
+                            if (label.length() >= 2 && label.startsWith("'") && label.endsWith("'"))
+                                label = label.substring(1, label.length() - 1);
+                            if (!label.isEmpty() && !cueList.contains(key) &&
+                                    number >= dspFaust.getParamMin(i) && number <= dspFaust.getParamMax(i)) {
+                                cueList.add(key);
+                                tipsList.add(label);
                             }
-                        } else {
-                            // Handle incorrect format
-                            Log.e("Tag", "Incorrect format: " + pair);
-                            tips.setText("Incorrect Cue metadata format");
-                            return;
+                        } catch (NumberFormatException invalid) {
+                            Log.w("SHCUI", "Ignoring malformed Cue entry: " + pair);
                         }
                     }
                 } else {
@@ -1062,10 +1013,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
 
                 }
 
-                if (cueList.size() != tipsList.size()) {
-                    tips.setText("!Num of cue and tips must be same!");
-                    return;
-                }
+                cueIsOn = !cueList.isEmpty() && cueList.size() == tipsList.size();
+                if (!cueIsOn) Log.w("SHCUI", "No valid entries for " + cueAddress);
 
                 System.out.println(cueList);
                 System.out.println(tipsList);
@@ -1079,7 +1028,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
             } else if (Str.endsWith("/pitch")) {
                 pitchIsOn = true;
                 pitchAddress = dspFaust.getParamAddress(i);
-            } else if (Str.endsWith("/roll")) {
+            } else if ((Str.endsWith("/roll") || Str.endsWith("/raw"))) {
                 rollIsOn = true;
                 rollAddress = dspFaust.getParamAddress(i);
             } else if (Str.endsWith("/useraccx")) {
@@ -1124,13 +1073,15 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
 
 
     public float scaleBackValue(float value, float min, float max) {
-        return (value - min) / (max - min);
+        return max > min && ShcuiNumberPolicy.isFinite(value)
+                ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
     }
 
     public void goCue(){
+        if (cueIndexNext < 0 || cueIndexNext >= cueList.size() || cueList.size() != tipsList.size()) return;
         cueIndex = cueIndexNext;
         cue.setText(cueList.get(cueIndex));
-        tips.setText(tipsList.get(cueIndexNext));
+        tips.setText("Current Cue: " + tipsList.get(cueIndex));
 
         dspFaust.setParamValue(cueAddress,Float.valueOf(cueList.get(cueIndex)));
 
@@ -1141,29 +1092,29 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     }
 
     public void nextCue(){
-        if (cueIndexNext < cueList.size() -1) {
+        if (cueIndexNext < cueList.size() -1 && cueList.size() == tipsList.size()) {
             cueIndexNext++;
             cueNext.setText(cueList.get(cueIndexNext));
-            tips.setText(tipsList.get(cueIndexNext));
+            tips.setText("Next Cue: " + tipsList.get(cueIndexNext));
         }
     }
 
     public void prevCue(){
-        if (cueIndexNext > 0) {
+        if (cueIndexNext > 0 && cueIndexNext <= cueList.size() && cueList.size() == tipsList.size()) {
             cueIndexNext--;
             cueNext.setText(cueList.get(cueIndexNext));
-            tips.setText(tipsList.get(cueIndexNext));
+            tips.setText("Next Cue: " + tipsList.get(cueIndexNext));
         }
     }
 
     public void initCue(){
 
-        if (cueIsOn) {
+        if (cueIsOn && !cueList.isEmpty() && cueList.size() == tipsList.size()) {
             cueIndex = 0;
-            cueIndexNext = 1;
+            cueIndexNext = Math.min(1, cueList.size() - 1);
             cue.setText(cueList.get(cueIndex));
             cueNext.setText(cueList.get(cueIndexNext));
-            tips.setText(tipsList.get(cueIndex));
+            tips.setText("Current Cue: " + tipsList.get(cueIndex));
 
             dspFaust.setParamValue(cueAddress,Float.valueOf(cueList.get(cueIndex)));
             Log.d("initCue", "initCue");
@@ -1172,124 +1123,49 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     }
 
     @Override
-
     public boolean onTouchEvent(MotionEvent event) {
-        int action = event.getAction() & MotionEvent.ACTION_MASK;
-        int touchCounter = event.getPointerCount();
-        //touche = (ImageView) findViewById(R.id.touche);
-
-
-        switch(action) {
-
-            case MotionEvent.ACTION_DOWN: {
-
-
-                if (touchCounter == 1) {
-                    float pointerIndex = event.getX(0);
-                    float pointerIndey = event.getY(0);
-                    if (pointerIndey <= scrHeight / 2) {
-
-                        float screenX = pointerIndex / scrWidth;
-                        float screenY = pointerIndey/(scrHeight/2);
-
-                        if (touchGateIsOn) {
-                            touche.setVisibility(View.VISIBLE);
-                            dspFaust.setParamValue(touchGateAddress, 1);
-                        }
-                        if (cueIsOn && !newCueIsOn) {
-                            touche.setVisibility(View.VISIBLE);
-                            goCue();
-                        }
-
-                        if (screenXIsOn) {
-                            touche.setVisibility(View.VISIBLE);
-                            dspFaust.setParamValue(screenXAddress, screenX);
-                        }
-                        if (screenYIsOn) {
-                            touche.setVisibility(View.VISIBLE);
-                            dspFaust.setParamValue(screenYAddress, (1.f-screenY));
-                        }
-
-                    }
-                }
-
+        if (!foreground || dspFaust == null || !dspFaust.isRunning() || settingsOpen) return false;
+        if (!(touchGateIsOn || screenXIsOn || screenYIsOn || (cueIsOn && !newCueIsOn))) return false;
+        View canvas = findViewById(android.R.id.content);
+        float width = canvas.getWidth(), halfHeight = canvas.getHeight() / 2f;
+        if (width <= 0 || halfHeight <= 0) return false;
+        int index = event.getActionIndex();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                if (event.getY(index) >= halfHeight) return false;
+                screenTouch = event.getPointerId(index);
+                if (touchGateIsOn) dspFaust.setParamValue(touchGateAddress, 1);
+                if (cueIsOn && !newCueIsOn) goCue();
+                touche.setVisibility(View.VISIBLE);
                 break;
-            }
-
-            case MotionEvent.ACTION_MOVE: {
-
-                if (touchCounter == 1) {
-                    float pointerIndex = event.getX(0);
-                    float pointerIndey = event.getY(0);
-
-                    if (pointerIndey <= scrHeight / 2) {
-
-                        float screenX = pointerIndex / scrWidth;
-                        float screenY = pointerIndey/(scrHeight/2);
-                        if (screenXIsOn) {
-                            dspFaust.setParamValue(screenXAddress, screenX);
-                        }
-                        if (screenYIsOn) {
-                            dspFaust.setParamValue(screenYAddress, (1.f-screenY));
-                        }
-                    }
-                }
-
+            case MotionEvent.ACTION_MOVE:
+                index = event.findPointerIndex(screenTouch);
+                if (index < 0) return false;
                 break;
-            }
-
-
-            case MotionEvent.ACTION_UP: {
-
-                if (touchCounter == 1) {
-
-                    float pointerIndex = event.getX(0);
-                    float pointerIndey = event.getY(0);
-                    if (pointerIndey <= scrHeight / 2) {
-
-                        float screenX = pointerIndex / scrWidth;
-                        float screenY = pointerIndey/(scrHeight/2);
-                        if (cueIsOn && !newCueIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                        }
-                        if (touchGateIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                            dspFaust.setParamValue(touchGateAddress, 0);
-                        }
-
-                        if (screenXIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                            dspFaust.setParamValue(screenXAddress, screenX);
-                        }
-                        if (screenYIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                            dspFaust.setParamValue(screenYAddress, (1.f-screenY));
-                        }
-                    } else {
-                        if (touchGateIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                        }
-
-                        if (screenXIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                        }
-                        if (screenYIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                        }
-                        if (cueIsOn && !newCueIsOn) {
-                            touche.setVisibility(View.INVISIBLE);
-                        }
-                    }
-
-                }
-
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_UP:
+                if (event.getPointerId(index) != screenTouch) return true;
+                releaseScreenTouch();
                 break;
-
-            }
+            case MotionEvent.ACTION_CANCEL:
+                releaseScreenTouch();
+                return true;
+            default:
+                return true;
         }
+        float x = Math.max(0, Math.min(1, event.getX(index) / width));
+        float y = Math.max(0, Math.min(1, event.getY(index) / halfHeight));
+        if (screenXIsOn) dspFaust.setParamValue(screenXAddress, x);
+        if (screenYIsOn) dspFaust.setParamValue(screenYAddress, 1 - y);
         return true;
     }
 
+    private void releaseScreenTouch() {
+        if (screenTouch == -1) return;
+        screenTouch = -1;
+        if (touchGateIsOn && dspFaust != null) dspFaust.setParamValue(touchGateAddress, 0);
+        if (touche != null) touche.setVisibility(View.INVISIBLE);
+    }
 
     private final SensorEventListener mSensorListener = new SensorEventListener() {
 
@@ -1297,227 +1173,87 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     }
 
     public void onSensorChanged(SensorEvent event) {
-
-
-    //long currentTime= System.currentTimeMillis();  //comment for now
-
-    //if ((currentTime-lastDate) > updateInterval) {
-
-        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            // Update acc at sensor rate
-
-            dspFaust.propagateAcc(0, -event.values[0]);
-            dspFaust.propagateAcc(1, -event.values[1]);
-            dspFaust.propagateAcc(2, -event.values[2]);
-
-            dspFaustMotion.propagateAcc(0, -event.values[0]);
-            dspFaustMotion.propagateAcc(1, -event.values[1]);
-            dspFaustMotion.propagateAcc(2, -event.values[2]);
-
-        }
-
-        if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
-            // Update gyr at sensor rate
-
-            dspFaust.propagateGyr(0, -event.values[0]);
-            dspFaust.propagateGyr(1, -event.values[1]);
-            dspFaust.propagateGyr(2, -event.values[2]);
-
-            dspFaustMotion.propagateGyr(0, -event.values[0]);
-            dspFaustMotion.propagateGyr(1, -event.values[1]);
-            dspFaustMotion.propagateGyr(2, -event.values[2]);
-
-        }
-
-
-        if (event.sensor.getType() == Sensor.TYPE_ROTATION_VECTOR) {
-
-            // Task 5.4: Skip motion rendering if DSP is not running to prevent OSC crash
-            // This prevents crashes when sensor events fire while DSP is stopped (e.g., during Settings)
-            if (dspFaust == null || !dspFaust.isRunning()) {
-                Log.d("Faust", "Skipping motion render - DSP not running");
-                return;
-            }
-
-            // Update rotation matrix at sensor rate
-            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values);
-
-            // iOS uses raw rotation matrix values (m11, m12, m13, m21, m22, m23, m31, m32, m33)
-            // Android SensorManager.getRotationMatrixFromVector returns matrix in row-major order:
-            // rotationMatrix[0]=m11, rotationMatrix[1]=m12, rotationMatrix[2]=m13,
-            // rotationMatrix[3]=m21, rotationMatrix[4]=m22, rotationMatrix[5]=m23,
-            // rotationMatrix[6]=m31, rotationMatrix[7]=m32, rotationMatrix[8]=m33
-            //
-            // COORDINATE SYSTEM FIX:
-            // Android and iOS have different device coordinate systems.
-            // For DspFaustMotion output parameters, we need to swap X and Y axes.
-            // This is done by swapping the first two columns of the rotation matrix:
-            // - Column 1 (X-axis): rotationMatrix[0], rotationMatrix[3], rotationMatrix[6] <-> Column 2 (Y-axis): rotationMatrix[1], rotationMatrix[4], rotationMatrix[7]
-            // Result: [m12, m11, m13, m22, m21, m23, m32, m31, m33]
-            
-            // Pass to DspFaust.motionRender with X/Y axes swapped
-            dspFaust.motionRender(
-                    rotationMatrix[1], rotationMatrix[0], rotationMatrix[2],  // Swap m11 and m12
-                    rotationMatrix[4], rotationMatrix[3], rotationMatrix[5],  // Swap m21 and m22
-                    rotationMatrix[7], rotationMatrix[6], rotationMatrix[8]); // Swap m31 and m32
-
-            // Apply the reference rotation matrix to the current rotation matrix
-            if (referenceRotationMatrix != null && rotationMatrix != null) {
-                if (referenceRotationMatrix.length == 9 && rotationMatrix.length == 9) {
-                    float[] tempMatrix = new float[9];
-                    float[] invertedReferenceRotationMatrix = new float[9];
-
-                    // Invert the reference rotation matrix
-                    boolean success = invert3x3Matrix(referenceRotationMatrix,invertedReferenceRotationMatrix);
-                    if (!success) {
-                        Log.e("Matrix", "Failed to invert reference rotation matrix");
-                        return; // Exit the method or handle the error accordingly
-                    }
-
-                    // Multiply the current rotation matrix by the inverted reference rotation matrix
-                    multiply3x3Matrices(rotationMatrix, invertedReferenceRotationMatrix, tempMatrix);
-
-                    // Copy the result back to the rotationMatrix
-                    System.arraycopy(tempMatrix, 0, rotationMatrix, 0, tempMatrix.length);
-
-                    // Log the resulting rotation matrix for debugging
-                    //Log.d("Matrix", "Resulting rotation matrix after applying reference matrix: " + Arrays.toString(rotationMatrix));
-                } else {
-                    Log.e("Matrix", "Invalid matrix dimensions");
+        if (!foreground || settingsOpen || dspFaust == null || !dspFaust.isRunning()
+                || dspFaustMotion == null || !dspFaustMotion.isRunning()) return;
+        float[] v = event.values;
+        switch (event.sensor.getType()) {
+            case Sensor.TYPE_ACCELEROMETER:
+                for (int axis = 0; axis < 3; axis++) {
+                    dspFaust.propagateAcc(axis, -v[axis]);
+                    dspFaustMotion.propagateAcc(axis, -v[axis]);
                 }
-            } else {
-                Log.e("Matrix", "Rotation matrices are null");
-            }
+                if (!haveLinearSensor && haveRotation) {
+                    float g = ShcMotionPose.STANDARD_GRAVITY;
+                    publishUserAcceleration(v[0] - g * rotationMatrix[6],
+                            v[1] - g * rotationMatrix[7], v[2] - g * rotationMatrix[8]);
+                }
+                break;
+            case Sensor.TYPE_GYROSCOPE:
+                for (int axis = 0; axis < 3; axis++) {
+                    dspFaust.propagateGyr(axis, v[axis]);
+                    dspFaustMotion.propagateGyr(axis, v[axis]);
+                }
+                break;
+            case Sensor.TYPE_LINEAR_ACCELERATION:
+                publishUserAcceleration(v[0], v[1], v[2]);
+                break;
+            case Sensor.TYPE_ROTATION_VECTOR:
+                renderAttitude(v);
+                break;
+        }
+    }
+    };
 
+    private void publishUserAcceleration(float x, float y, float z) {
+        float g = ShcMotionPose.STANDARD_GRAVITY;
+        if (useraccxIsOn && ShcuiNumberPolicy.isFinite(x)) dspFaust.setParamValue(useraccxAddress, -x / g);
+        if (useraccyIsOn && ShcuiNumberPolicy.isFinite(y)) dspFaust.setParamValue(useraccyAddress, -y / g);
+        if (useracczIsOn && ShcuiNumberPolicy.isFinite(z)) dspFaust.setParamValue(useracczAddress, -z / g);
+    }
 
+    private void renderAttitude(float[] vector) {
+        SensorManager.getQuaternionFromVector(mQuaternion, vector);
+        // Android reports device-to-world. Core Motion reports reference-to-device.
+        if (!motionPose.update(mQuaternion[0], -mQuaternion[1], -mQuaternion[2], -mQuaternion[3])) return;
+        SensorManager.getRotationMatrixFromVector(rotationMatrix, vector);
+        haveRotation = true;
+        // Keep the legacy motion.lib channel mapping for existing DSP patches.
+        dspFaust.motionRender(rotationMatrix[1], rotationMatrix[0], rotationMatrix[2],
+                rotationMatrix[4], rotationMatrix[3], rotationMatrix[5],
+                rotationMatrix[7], rotationMatrix[6], rotationMatrix[8]);
+        if (framePending) {
+            dspFaust.initFrame();
+            framePending = false;
+        }
+
+        if (yawIsOn) dspFaust.setParamValue(yawAddress, (float)motionPose.yaw);
+        if (pitchIsOn) dspFaust.setParamValue(pitchAddress, (float)motionPose.pitch);
+        if (rollIsOn) dspFaust.setParamValue(rollAddress, (float)motionPose.roll);
+        if (quaternionwIsOn) dspFaust.setParamValue(quaternionwAddress, (float)motionPose.rotation[0]);
+        if (quaternionxIsOn) dspFaust.setParamValue(quaternionxAddress, (float)motionPose.rotation[1]);
+        if (quaternionyIsOn) dspFaust.setParamValue(quaternionyAddress, (float)motionPose.rotation[2]);
+        if (quaternionzIsOn) dspFaust.setParamValue(quaternionzAddress, (float)motionPose.rotation[3]);
+
+        if (magneticHeadingIsOn || setref_compIsOn) {
             SensorManager.getOrientation(rotationMatrix, mOrientation);
-
-            //SensorManager.getQuaternionFromVector(mQuaternion, event.values);
-
-            float m00 = dspFaust.getRotationMatrix(0,0);
-            float m01 = dspFaust.getRotationMatrix(0,1);
-            float m02 = dspFaust.getRotationMatrix(0,2);
-            float m10 = dspFaust.getRotationMatrix(1,0);
-            float m11 = dspFaust.getRotationMatrix(1,1);
-            float m12 = dspFaust.getRotationMatrix(1,2);
-            float m20 = dspFaust.getRotationMatrix(2,0);
-            float m21 = dspFaust.getRotationMatrix(2,1);
-            float m22 = dspFaust.getRotationMatrix(2,2);
-
-            float tr = m00 + m11 + m22;
-
-            if (tr > 0) {
-                float S = (float) sqrt(tr+1.0) * 2; // S=4*qw
-                mQuaternion[0] = 0.25f * S;
-                mQuaternion[1] = (m21 - m12) / S;
-                mQuaternion[2] = (m02 - m20) / S;
-                mQuaternion[3] = (m10 - m01) / S;
-            } else if ((m00 > m11)&(m00 > m22)) {
-                float S = (float) sqrt(1.0 + m00 - m11 - m22) * 2; // S=4*qx
-                mQuaternion[0]  = (m21 - m12) / S;
-                mQuaternion[1]  = 0.25f * S;
-                mQuaternion[2]  = (m01 + m10) / S;
-                mQuaternion[3]  = (m02 + m20) / S;
-            } else if (m11 > m22) {
-                float S = (float) sqrt(1.0 + m11 - m00 - m22) * 2; // S=4*qy
-                mQuaternion[0] = (m02 - m20) / S;
-                mQuaternion[1] = (m01 + m10) / S;
-                mQuaternion[2] = 0.25f * S;
-                mQuaternion[3] = (m12 + m21) / S;
-            } else {
-                float S = (float) sqrt(1.0 + m22 - m00 - m11) * 2; // S=4*qz
-                mQuaternion[0] = (m10 - m01) / S;
-                mQuaternion[1] = (m02 + m20) / S;
-                mQuaternion[2] = (m12 + m21) / S;
-                mQuaternion[3] = 0.25f * S;
-            }
-
-
-            if (yawIsOn) {
-                dspFaust.setParamValue(yawAddress, mOrientation[0]);
-            }
-            if (pitchIsOn) {
-                dspFaust.setParamValue(pitchAddress, mOrientation[1]);
-            }
-            if (rollIsOn) {
-                dspFaust.setParamValue(rollAddress, mOrientation[2]);
-            }
-            if (quaternionwIsOn) {
-                dspFaust.setParamValue(quaternionwAddress, mQuaternion[0]);
-            }
-            if (quaternionxIsOn) {
-                dspFaust.setParamValue(quaternionxAddress, mQuaternion[1]*(-1.f));
-            }
-            if (quaternionyIsOn) {
-                dspFaust.setParamValue(quaternionyAddress, mQuaternion[2]*(-1.f));
-            }
-            if (quaternionzIsOn) {
-                dspFaust.setParamValue(quaternionzAddress, mQuaternion[3]*(-1.f));
-            }
-
-
-
+            magnetic = (float)Math.toDegrees(mOrientation[0]);
+            float deviation = (magnetic - offset + 540f) % 360f - 180f;
+            if (magneticHeadingIsOn) dspFaust.setParamValue(magneticHeadingAddress, Math.abs(deviation) / 180f);
         }
+    }
 
-        if (event.sensor.getType() == Sensor.TYPE_ORIENTATION) {
+    private boolean registerSensor(int type) {
+        Sensor sensor = sensorManager.getDefaultSensor(type);
+        return sensor != null && sensorManager.registerListener(mSensorListener, sensor, sensorUpdateIntervalMicros);
+    }
 
-
-            magnetic = event.values[0];
-
-            if (magnetic-offset>0) {
-                magneticNormal = magnetic-offset;
-            } else {
-                magneticNormal = magnetic-offset+360.00f;
-            }
-
-            if (magneticNormal<=180) {
-                magneticNew = magneticNormal /180.00f;
-            } else {
-                magneticNew = (360.00f - magneticNormal)/180.00f;
-            }
-
-            //Log.d("magneticNew",Float.toString(magneticNew));
-
-            // calcul magneticBinaural: s'initialise comme mangeticNew via l'offset mais conserve l'orientation relative et est adapté au spat de faust
-            // on appelera "ibinaural" ce paramter
-            // position initial => 0.25
-            // position tourner à gauche => 0.
-            // position tourner à droite => 0.5
-            // position opposée => 0.75
-            if (magnetic-offset>0) {
-                magneticDeg = magnetic-offset;
-            } else {
-                magneticDeg = magnetic-offset+360.00f;
-            }
-
-            double nn = Math.IEEEremainder((double)(((360+magneticDeg)/360)+0.25f), (double)1.f);
-
-            if (nn<0.f){
-                magneticBinaural = (float)(1+nn);
-            } else {
-                magneticBinaural = (float) nn;
-            }
-
-            //Log.d("magneticBinaural",Float.toString(magneticBinaural));
-
-            if (magneticHeadingIsOn) {
-                dspFaust.setParamValue(magneticHeadingAddress, magneticNew);
-            }
-
-
-        }
-
-
-        updateGUI();
-
-        //lastDate = currentTime;
-
-    //}
-
-}
-};
-
-
+    private void resumeSensors() {
+        if (!foreground || settingsOpen || sensorManager == null || dspFaust == null || !dspFaust.isRunning()) return;
+        registerSensor(Sensor.TYPE_ACCELEROMETER);
+        registerSensor(Sensor.TYPE_GYROSCOPE);
+        registerSensor(Sensor.TYPE_ROTATION_VECTOR);
+        haveLinearSensor = registerSensor(Sensor.TYPE_LINEAR_ACCELERATION);
+    }
 
     private void updateGUI(){
 
@@ -1546,36 +1282,35 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
         cnt2=1;
     }
 
-    for (CustomButton bargraph : customBargraphs) {
-        // Fetch the value from your data source
-        float newValue = scaleBackValue(dspFaust.getParamValue(bargraph.pathForButton), dspFaust.getParamMin(bargraph.pathForButton), dspFaust.getParamMax(bargraph.pathForButton));
+}
 
-        if (bargraph.customButtonType.equals("hbargraph")){
-            bargraph.updateVumeterXButton(newValue);
-        } else if (bargraph.customButtonType.equals("vbargraph")){
-            bargraph.updateVumeterYButton(newValue);
+    private void refreshShcuiTip() {
+        if (touchUItabView == null || dspFaust == null || stateIsOn) return;
+        String selected = touchUItabView.getSelectedTab();
+        boolean anyCuePage = false, activeCuePage = false;
+        for (CustomButton button : shcuiButtons) {
+            boolean onPage = button.shcuiTab.equals(selected);
+            if ("trigCounter".equals(button.customButtonType) && onPage) {
+                tips.setText(String.format(java.util.Locale.ROOT, "Counter_%s: %.2f",
+                        button.getDisplayName(), dspFaust.getParamValue(button.pathForButton)));
+                tips.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (ShcuiTipPolicy.isCue(button.customButtonType)) {
+                anyCuePage = true;
+                activeCuePage |= onPage;
+            }
         }
+        boolean showCue = ShcuiTipPolicy.showCue(cueIsOn, anyCuePage, activeCuePage);
+        if (showCue && cueIndex >= 0 && cueIndex < tipsList.size())
+            tips.setText("Current Cue: " + tipsList.get(cueIndex));
+        tips.setVisibility(showCue ? View.VISIBLE : View.INVISIBLE);
     }
 
-}
-
-
-// set Ref function
-private void initFrame () {
-
-if (sensorManager!=null){
-
-  if (dspFaust!=null){
-      dspFaust.initFrame();
-  }
-
-  if (rotationMatrix != null) {
-      System.arraycopy(rotationMatrix, 0, referenceRotationMatrix, 0, rotationMatrix.length);
-  }
-
-}
-
-}
+    private void initFrame() {
+        motionPose.reset();
+        framePending = true;
+    }
 
 private void SharedPrefInit(Context name) {
 if(mSharedPref == null)
@@ -1602,48 +1337,6 @@ private void SharedPreClear() {
 SharedPreferences.Editor prefsEditor = mSharedPref.edit();
 prefsEditor.clear().commit();
 }
-
-    // Invert a 3x3 matrix manually
-    public static boolean invert3x3Matrix(float[] src, float[] dst) {
-        if (src.length != 9 || dst.length != 9) {
-            return false; // Invalid matrix dimensions
-        }
-
-        // Calculate the determinant of the matrix
-        float determinant = src[0] * (src[4] * src[8] - src[7] * src[5])
-                - src[1] * (src[3] * src[8] - src[5] * src[6])
-                + src[2] * (src[3] * src[7] - src[4] * src[6]);
-
-        // Check if the determinant is zero (matrix is not invertible)
-        if (determinant == 0.0f) {
-            return false;
-        }
-
-        // Calculate the reciprocal of the determinant
-        float invDet = 1.0f / determinant;
-
-        // Calculate the elements of the inverted matrix
-        dst[0] = (src[4] * src[8] - src[5] * src[7]) * invDet;
-        dst[1] = (src[2] * src[7] - src[1] * src[8]) * invDet;
-        dst[2] = (src[1] * src[5] - src[2] * src[4]) * invDet;
-        dst[3] = (src[5] * src[6] - src[3] * src[8]) * invDet;
-        dst[4] = (src[0] * src[8] - src[2] * src[6]) * invDet;
-        dst[5] = (src[2] * src[3] - src[0] * src[5]) * invDet;
-        dst[6] = (src[3] * src[7] - src[4] * src[6]) * invDet;
-        dst[7] = (src[1] * src[6] - src[0] * src[7]) * invDet;
-        dst[8] = (src[0] * src[4] - src[1] * src[3]) * invDet;
-
-        return true; // Inversion successful
-    }
-
-    private void multiply3x3Matrices(float[] A, float[] B, float[] result) {
-        // Calculate each element of the resulting matrix
-        for (int i = 0; i < 3; i++) {
-            for (int j = 0; j < 3; j++) {
-                result[i * 3 + j] = A[i * 3] * B[j] + A[i * 3 + 1] * B[j + 3] + A[i * 3 + 2] * B[j + 6];
-            }
-        }
-    }
 
     private void displayTitle() {
         String titleString = null;
@@ -1759,11 +1452,17 @@ private void resetParams() {
 @Override
     protected void onPause() {
         Log.d("Faust", "onPause");
+        foreground = false;
+        shcuiHandler.removeCallbacks(refreshShcui);
+        if (shcuiControls != null) shcuiControls.setActive(false);
+        releaseScreenTouch();
+        if (sensorManager != null) sensorManager.unregisterListener(mSensorListener);
+        haveRotation = false;
         super.onPause();
         if(permissionToRecordAccepted) {
 
-        dspFaustMotion.stop();
         dspFaust.stop();
+        dspFaustMotion.stop();
         saveFaustParams();
 
 
@@ -1775,7 +1474,14 @@ private void resetParams() {
     protected void onResume() {
         Log.d("Faust", "onResume");
         super.onResume();
-        if(permissionToRecordAccepted) {
+        foreground = true;
+        if (shcuiControls != null) shcuiControls.setActive(true);
+        shcuiHandler.post(refreshShcui);
+        resumePerformance();
+    }
+
+    private void resumePerformance() {
+        if (foreground && permissionToRecordAccepted) {
 
         if (!dspFaustMotion.isRunning()) {
 
@@ -1805,13 +1511,15 @@ private void resetParams() {
 
             Log.d("Faust", "dspFaust onResume");
 
-        checkAddress();
-        dspFaust.checkAdress();
+        if (!bindingsReady) {
+            checkAddress();
+            dspFaust.checkAdress();
+            bindingsReady = true;
+        }
         loadDefaultParams();
 
         }
-
-
+        resumeSensors();
         }
     }
 
@@ -1842,6 +1550,9 @@ private void resetParams() {
         // DSP start() calls fOSCUI->run() which also triggers TLS access
         // Solution: Keep DSP running, only unregister sensors to prevent motion rendering
         
+        settingsOpen = true;
+        releaseScreenTouch();
+        if (shcuiControls != null) shcuiControls.cancelInput();
         // Unregister sensors to prevent motion rendering while Settings is open
         if (sensorManager != null) {
             sensorManager.unregisterListener(mSensorListener);
@@ -1865,22 +1576,16 @@ private void resetParams() {
                 
                 // Re-register sensors (DSP is still running, no need to restart it)
                 // CRITICAL: Do NOT call dspFaust.start() - it triggers OSC TLS access
-                if (sensorManager != null) {
-                    sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                            Sensor.TYPE_ACCELEROMETER), sensorUpdateIntervalMicros);
-                    sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                            Sensor.TYPE_GYROSCOPE), sensorUpdateIntervalMicros);
-                    sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                            Sensor.TYPE_ROTATION_VECTOR), sensorUpdateIntervalMicros);
-                    Log.d("Faust", "Sensors re-registered after Settings close");
-                }
+                settingsOpen = false;
+                initFrame();
+                resumeSensors();
                 
                 // Refresh SHCUI to fix black screen issue after keyboard input
                 refreshSHCUI();
                 
                 // Multiple delayed refreshes to ensure keyboard is fully closed
-                if (scrollView != null) {
-                    scrollView.postDelayed(new Runnable() {
+                if (shcuiHost != null) {
+                    shcuiHost.postDelayed(new Runnable() {
                         @Override
                         public void run() {
                             refreshSHCUI();
@@ -1888,7 +1593,7 @@ private void resetParams() {
                     }, 200);
                     
                     // Second delayed refresh for slower keyboard animations
-                    scrollView.postDelayed(new Runnable() {
+                    shcuiHost.postDelayed(new Runnable() {
                         @Override
                         public void run() {
                             refreshSHCUI();
@@ -1935,22 +1640,16 @@ private void resetParams() {
                 
                 // Re-register sensors (DSP is still running, no need to restart it)
                 // CRITICAL: Do NOT call dspFaust.start() - it triggers OSC TLS access
-                if (sensorManager != null) {
-                    sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                            Sensor.TYPE_ACCELEROMETER), sensorUpdateIntervalMicros);
-                    sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                            Sensor.TYPE_GYROSCOPE), sensorUpdateIntervalMicros);
-                    sensorManager.registerListener(mSensorListener, sensorManager.getDefaultSensor(
-                            Sensor.TYPE_ROTATION_VECTOR), sensorUpdateIntervalMicros);
-                    Log.d("Faust", "Sensors re-registered after Settings close");
-                }
+                settingsOpen = false;
+                initFrame();
+                resumeSensors();
                 
                 // Refresh SHCUI to fix black screen issue after keyboard input
                 refreshSHCUI();
                 
                 // Multiple delayed refreshes to ensure keyboard is fully closed
-                if (scrollView != null) {
-                    scrollView.postDelayed(new Runnable() {
+                if (shcuiHost != null) {
+                    shcuiHost.postDelayed(new Runnable() {
                         @Override
                         public void run() {
                             refreshSHCUI();
@@ -1958,7 +1657,7 @@ private void resetParams() {
                     }, 200);
                     
                     // Second delayed refresh for slower keyboard animations
-                    scrollView.postDelayed(new Runnable() {
+                    shcuiHost.postDelayed(new Runnable() {
                         @Override
                         public void run() {
                             refreshSHCUI();
@@ -2376,6 +2075,8 @@ private void resetParams() {
     public void onDestroy() {
         Log.d("Faust", "onDestroy");
 
+        shcuiHandler.removeCallbacks(refreshShcui);
+        if (shcuiControls != null) shcuiControls.setActive(false);
         super.onDestroy();
 
         if (dspFaustMotion != null) {
@@ -2407,8 +2108,8 @@ private void resetParams() {
             finish();
         } else {
             // Permission was granted
-            permissionToRecordAccepted = true;
-            createFaust();
+            initializePerformanceView();
+            resumePerformance();
         }
     }
 

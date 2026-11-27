@@ -290,18 +290,13 @@
         android:visibility="invisible" />
 
 
-    <!-- Transparent ScrollView -->
-    <ScrollView
+    <FrameLayout
         android:id="@+id/transparent_scrollview"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_above="@+id/SetParamsNew"
         android:layout_below="@+id/tips"
-        android:background="@android:color/transparent">
-
-        <!-- Add your content inside the ScrollView -->
-
-    </ScrollView>
+        android:background="@android:color/transparent" />
 
     <!-- Your other layout components -->
 

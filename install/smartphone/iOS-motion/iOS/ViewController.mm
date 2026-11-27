@@ -7,6 +7,11 @@
 //
 
 #import "ViewController.h"
+#include "SHCControlGeometry.h"
+#include "SHCNumericValue.h"
+#include "SHCMotionPose.h"
+#include "SHCStyleDescriptor.h"
+#include "SHCUILabelSnapshot.h"
 #import <AVFoundation/AVFoundation.h>
 
 #define ONE_G 9.81
@@ -16,7 +21,22 @@
 #define bufferSize 256
 
 
-@interface ViewController ()
+@interface ViewController () {
+    SHCMotionPose _motionPose;
+    BOOL _framePending;
+    UITouch *_screenTouch;
+    BOOL _initializingDSP;
+    BOOL _dspReady;
+    BOOL _audioReady;
+    BOOL _audioInterrupted;
+    NSUInteger _audioRequest;
+    NSUInteger _motionGeneration;
+    double _motionInterval;
+    dispatch_queue_t _audioQueue;
+}
+@property (nonatomic, retain) CustomButton *editingControl;
+@property (nonatomic, assign) UIAlertController *shcuiEditor;
+@property (nonatomic, assign) UIAlertAction *shcuiConfirm;
 
 @end
 
@@ -25,8 +45,30 @@
 @implementation ViewController
 
 
+static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
+    NSArray *parts = [metadata componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    return [parts filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat top = CGRectGetMaxY(self.tips.frame);
+    CGFloat bottom = CGRectGetMinY(self.customSettingButton.frame);
+    self.customTabView.frame = CGRectMake(0, top, self.view.bounds.size.width, MAX(0, bottom - top));
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
+    _audioQueue = dispatch_queue_create("org.faust.motion.audio", DISPATCH_QUEUE_SERIAL);
+    NSNotificationCenter *notifications = [NSNotificationCenter defaultCenter];
+    [notifications addObserver:self selector:@selector(appResignedActive:)
+                           name:UIApplicationWillResignActiveNotification object:nil];
+    [notifications addObserver:self selector:@selector(appEnteredBackground:)
+                           name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [notifications addObserver:self selector:@selector(appBecameActive:)
+                           name:UIApplicationDidBecomeActiveNotification object:nil];
+    [notifications addObserver:self selector:@selector(audioInterrupted:)
+                           name:AVAudioSessionInterruptionNotification object:nil];
     
     // no sleep mode
     [[UIApplication sharedApplication] setIdleTimerDisabled:YES];
@@ -48,7 +90,9 @@
     [super viewDidAppear:animated];
     
     self.view.alpha = 1;
-    
+    if (_initializingDSP || _dspReady) return;
+    _initializingDSP = YES;
+
     _pikerView.delegate = self;
     _pikerView.dataSource = self;
 
@@ -75,7 +119,8 @@
 
     // ── Step 2: Create DSP with the actual sample rate ────────────────────────
     // iOS 26 requires AudioUnit initialization off the main thread (CARP policy).
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
+    _motionInterval = (double)bufferSize / actualSR;
+    dispatch_async(_audioQueue, ^{
         dspFaustMotion = new DspFaustMotion(actualSR/bufferSize, 1);
         dspFaust = new DspFaust(dspFaustMotion, actualSR, bufferSize);
 
@@ -89,8 +134,8 @@
         //////////////////////////
         // start FAUST
         ///////////////////////////
-        dspFaust->start();
-        dspFaustMotion->start();
+        BOOL running = dspFaustMotion->start();
+        running = dspFaust->start() && running;
 
         // load possible preset after start (crash before start with osc)
         [self loadPossiblePreset];
@@ -101,14 +146,11 @@
         dspFaust->checkAdress();
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            _dspReady = YES;
+            _initializingDSP = NO;
             [self checkAddress];
 
             if (checkPass) {
-                [self startMotion];
-                [self startRotationMatrix];
-                [self startAccelerometer];
-                [self startGyroscope];
-                [self startUpdateGUI];
                 [self displayTitle];
 
                 if (dspFaust->getOSCIsOn()) {
@@ -136,8 +178,12 @@
 
                 _touch.hidden = !(touchGateIsOn || screenYIsOn || screenXIsOn ||
                                   (cueIsOn && !newCueIsOn && !newCounterIsOn));
-                _tips.hidden = false;
+                [self customTabSelectionDidChange];
             }
+            BOOL active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+            _audioReady = running && active && !_audioInterrupted;
+            if (_audioReady) [self resumeMotionAndGUI];
+            else [self requestAudio:active && !_audioInterrupted];
         });
     });
 }
@@ -201,10 +247,186 @@
     
 }
 
+- (void)configureStyle:(CustomButton *)button {
+    int index = (int)button.tag;
+    SHCStyleDescriptor style = SHCParseStyle(dspFaust->getMetadata(index, "style") ?: "");
+    double min = dspFaust->getParamMin(index), max = dspFaust->getParamMax(index);
+    const char *unit = dspFaust->getMetadata(index, "unit");
+    if (SHCStyleFits(style, [button.customButtonType UTF8String])) {
+        if (style.kind == "led" || style.kind == "numerical") {
+            [button configureMeterStyle:[NSString stringWithUTF8String:style.kind.c_str()]
+                                   unit:unit ? [NSString stringWithUTF8String:unit] : @""];
+            [self sendValueToVumeter:button];
+        } else if ((style.kind == "menu" || style.kind == "radio") && SHCStyleOptionsFit(style, min, max)) {
+            NSMutableArray *labels = [NSMutableArray array], *values = [NSMutableArray array];
+            for (const auto &option : style.options) {
+                NSString *label = [NSString stringWithUTF8String:option.label.c_str()];
+                if (!label) return;
+                [labels addObject:label];
+                [values addObject:@((float)option.value)];
+            }
+            if (style.kind == "menu") [button configureMenuLabels:labels values:values];
+            else [button configureRadioLabels:labels values:values];
+        } else if (style.kind == "knob") {
+            const char *raw = dspFaust->getMetadata(index, "scale");
+            NSString *scale = raw ? [[NSString stringWithUTF8String:raw]
+                stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : @"";
+            double next;
+            if ((!scale.length || [scale isEqual:@"lin"]) &&
+                SHCNumericValue(min, min, max, dspFaust->getParamStep(index), 0, false, next)) {
+                [button configureKnobWithValue:scaleBackValue(dspFaust->getParamValue(index), min, max)];
+            }
+        }
+    }
+    [self refreshStyledInput:button];
+}
+
+- (void)refreshStyledInput:(CustomButton *)button {
+    if (button.enumValues.count) {
+        [button displayEnumValue:dspFaust->getParamValue([button.pathForButton UTF8String])];
+    } else if (button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
+        int index = (int)button.tag;
+        float value = dspFaust->getParamValue([button.pathForButton UTF8String]);
+        const char *unit = dspFaust->getMetadata(index, "unit");
+        if (button.usesKnob) [button configureKnobWithValue:scaleBackValue(value,
+            dspFaust->getParamMin(index), dspFaust->getParamMax(index))];
+        [button displayNentryValue:value unit:unit ? [NSString stringWithUTF8String:unit] : @""];
+    }
+}
+
+- (BOOL)canWriteControl:(CustomButton *)button {
+    return _audioReady && dspFaust &&
+        [UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
+        [[self.customTabView activePageControls] containsObject:button];
+}
+
+- (BOOL)quantizeControl:(CustomButton *)button value:(double)value direction:(NSInteger)direction
+                 typed:(BOOL)typed result:(double &)result {
+    int index = (int)button.tag;
+    return SHCNumericValue(value, dspFaust->getParamMin(index), dspFaust->getParamMax(index),
+                           dspFaust->getParamStep(index), (int)direction, typed, result);
+}
+
+- (void)knobButton:(CustomButton *)button normalizedValue:(CGFloat)value {
+    if (![self canWriteControl:button] || !button.usesKnob || !std::isfinite(value)) return;
+    double min = dspFaust->getParamMin((int)button.tag), max = dspFaust->getParamMax((int)button.tag), next;
+    if ([self quantizeControl:button value:min + value * (max - min) direction:0 typed:NO result:next]) {
+        dspFaust->setParamValue([button.pathForButton UTF8String], next);
+        [self refreshStyledInput:button];
+    }
+}
+
+- (void)enumButton:(CustomButton *)button optionIndex:(NSInteger)index {
+    if (![self canWriteControl:button] || index < 0 || (NSUInteger)index >= button.enumValues.count) return;
+    dspFaust->setParamValue([button.pathForButton UTF8String], [button.enumValues[index] floatValue]);
+    [self refreshStyledInput:button];
+}
+
+- (BOOL)parseEditorText:(NSString *)text button:(CustomButton *)button value:(double &)value {
+    NSString *input = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSPredicate *decimal = [NSPredicate predicateWithFormat:@"SELF MATCHES %@",
+        @"[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?"];
+    if (![decimal evaluateWithObject:input]) return NO;
+    return [self quantizeControl:button value:input.doubleValue direction:0 typed:YES result:value];
+}
+
+- (void)shcuiEditChanged:(UITextField *)field {
+    double value;
+    self.shcuiConfirm.enabled = self.editingControl && [self canWriteControl:self.editingControl] &&
+        [self parseEditorText:field.text button:self.editingControl value:value];
+}
+
+- (void)clearShcuiEditor {
+    self.shcuiEditor = nil;
+    self.shcuiConfirm = nil;
+    self.editingControl = nil;
+}
+
+- (void)cancelShcuiEditor {
+    [self.shcuiEditor dismissViewControllerAnimated:NO completion:nil];
+    [self clearShcuiEditor];
+}
+
+- (void)nentryButton:(CustomButton *)button increment:(NSInteger)direction {
+    if (![self canWriteControl:button] || self.presentedViewController) return;
+    double current = dspFaust->getParamValue([button.pathForButton UTF8String]), next;
+    if (direction) {
+        if ([self quantizeControl:button value:current direction:direction typed:NO result:next]) {
+            dspFaust->setParamValue([button.pathForButton UTF8String], next);
+            [self refreshStyledInput:button];
+        }
+        return;
+    }
+    UIAlertController *editor = [UIAlertController alertControllerWithTitle:button.nameForButton
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    self.editingControl = button;
+    self.shcuiEditor = editor;
+    if (button.usesMenu) {
+        for (NSUInteger i = 0; i < button.enumLabels.count; i++) {
+            [editor addAction:[UIAlertAction actionWithTitle:button.enumLabels[i] style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) { [self enumButton:button optionIndex:i]; [self clearShcuiEditor]; }]];
+        }
+    } else {
+        int index = (int)button.tag;
+        if (![self quantizeControl:button value:dspFaust->getParamMin(index) direction:0 typed:YES result:next]) {
+            [self clearShcuiEditor];
+            return;
+        }
+        editor.message = [NSString stringWithFormat:@"Enter a number between %g and %g.",
+                          dspFaust->getParamMin(index), dspFaust->getParamMax(index)];
+        [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+            field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+            field.autocorrectionType = UITextAutocorrectionTypeNo;
+            field.text = [NSString stringWithFormat:@"%.9g", current];
+            [field addTarget:self action:@selector(shcuiEditChanged:) forControlEvents:UIControlEventEditingChanged];
+        }];
+        self.shcuiConfirm = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            double value;
+            if ([self canWriteControl:button] &&
+                [self parseEditorText:self.shcuiEditor.textFields.firstObject.text button:button value:value]) {
+                dspFaust->setParamValue([button.pathForButton UTF8String], value);
+                [self refreshStyledInput:button];
+            }
+            [self clearShcuiEditor];
+        }];
+        [editor addAction:self.shcuiConfirm];
+        [self shcuiEditChanged:editor.textFields.firstObject];
+    }
+    [editor addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel
+        handler:^(UIAlertAction *action) { [self clearShcuiEditor]; }]];
+    [self presentViewController:editor animated:YES completion:nil];
+}
+
+- (void)customTabSelectionDidChange {
+    [self cancelShcuiEditor];
+    if (!dspFaust || stateIsOn) return;
+    BOOL pageCue = NO;
+    for (CustomButton *button in [self.customTabView activePageControls]) {
+        if ([button.customButtonType isEqual:@"trigCounter"]) {
+            _tips.text = [NSString stringWithFormat:@"Counter_%@: %.2f", button.nameForButton,
+                          dspFaust->getParamValue([button.pathForButton UTF8String])];
+            _tips.hidden = NO;
+            return;
+        }
+        if ([@[@"trigCue", @"nextCue", @"prevCue", @"initCue"] containsObject:button.customButtonType]) pageCue = YES;
+    }
+    BOOL anyCuePage = NO;
+    for (CustomButton *button in self.customTabView.customButtons)
+        if ([@[@"trigCue", @"nextCue", @"prevCue", @"initCue"] containsObject:button.customButtonType]) anyCuePage = YES;
+    BOOL showCue = cueIsOn && (!anyCuePage || pageCue);
+    if (showCue && cueIndex >= 0 && (NSUInteger)cueIndex < myCueTipsArrary.count)
+        _tips.text = [NSString stringWithFormat:@"Current Cue: %@", myCueTipsArrary[cueIndex]];
+    _tips.hidden = !showCue;
+}
+
 - (void)sendValueToVumeter:(CustomButton *)vumeterButton  {
     // Fetch the value from your data source
     CGFloat newValue = scaleBackValue(dspFaust->getParamValue([vumeterButton.pathForButton UTF8String]), dspFaust->getParamMin([vumeterButton.pathForButton UTF8String]), dspFaust->getParamMax([vumeterButton.pathForButton UTF8String]));
-    [vumeterButton updateBargraphWithValue:newValue];
+    if (vumeterButton.meterStyle.length) {
+        const char *path = [vumeterButton.pathForButton UTF8String];
+        [vumeterButton updateMeterRawValue:dspFaust->getParamValue(path) minimum:dspFaust->getParamMin(path)
+                                   maximum:dspFaust->getParamMax(path)];
+    } else [vumeterButton updateBargraphWithValue:newValue];
 }
 
 - (void)sendValueToTouchUI:(CustomButton *)TouchUIButton  {
@@ -243,10 +465,12 @@ CGFloat scaleValue(CGFloat value, CGFloat min, CGFloat max) {
 
 // 将给定范围内的浮点数值映射到0到1之间的浮点数值
 CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
-    return (value - min) / (max - min);
+    return max > min && std::isfinite(value) ? MIN(MAX((value - min) / (max - min), 0), 1) : 0;
 }
 
 - (IBAction)showCustomSetting:(id)sender {
+    if (!_audioReady) return;
+    [self releasePerformanceTouches];
 //    if (self.dspFaust->isRunningDsp(self.currentDSP)) {
 //        self.dspFaust->stopDsp(self.currentDSP);
 //    }
@@ -541,8 +765,14 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     self.customCounters = [[NSMutableDictionary alloc] init];
     
     // Preset array of button names
-    NSArray *typeButtonNames = @[@"button", @"checkbox", @"trigCue", @"nextCue", @"prevCue", @"initCue", @"setRef", @"hslider", @"vslider",@"trigCounter", @"pad", @"hbargraph", @"vbargraph"];
+    NSArray *typeButtonNames = @[@"button", @"checkbox", @"trigCue", @"nextCue", @"prevCue", @"initCue", @"setRef", @"hslider", @"vslider",@"trigCounter", @"pad", @"hbargraph", @"vbargraph", @"nentry"];
     
+    NSDictionary *displayLabels = SHCUILabelSnapshot(dspFaust->getJSONUI());
+    NSMutableSet<NSString *> *addresses = [NSMutableSet set];
+    for (int i = 0; i < dspFaust->getParamsCount(); ++i) {
+        NSString *address = [NSString stringWithUTF8String:dspFaust->getParamAddress(i)];
+        if (address) [addresses addObject:address];
+    }
     for(int i=0; i<dspFaust->getParamsCount(); i++){
         const char *dataParamMotionButton = dspFaust->getMetadata(i, "SHCUI");
         if (dataParamMotionButton && strcmp(dataParamMotionButton,"") != 0) {
@@ -551,151 +781,43 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
             NSString *paramMetaString = [NSString stringWithUTF8String:param];
 
             // Split the string by space
-            NSArray *components = [paramMetaString componentsSeparatedByString:@" "];
-            
-            // Check if the number of components is correct
+            NSArray *components = SHCUITokens(paramMetaString);
             if (components.count == 10) {
-                // Extract the values
                 NSString *buttonType = components[1];
-                // Check if buttonName is in the preset array
                 if (![typeButtonNames containsObject:buttonType]) {
-                    // Button name is not in the preset array
-                    NSLog(@"UI TYPE is not valid");
-                    _tips.text= @"UI TYPE is not valid"; // or handle the error as needed
-                    return;
+                    NSLog(@"Unknown SHCUI type: %@", buttonType);
+                    continue;
                 }
-                
-                if ([buttonType isEqual:@"trigCue"]) {
-                    newCueIsOn = true;
+                int values[8];
+                BOOL valid = YES;
+                for (NSUInteger field = 0; field < 8; field++) {
+                    NSScanner *scanner = [NSScanner scannerWithString:components[field + 2]];
+                    int value;
+                    if (![scanner scanInt:&value] || !scanner.isAtEnd ||
+                        (field >= 4 && (value < 0 || value > 255))) {
+                        valid = NO;
+                        break;
+                    }
+                    values[field] = value;
                 }
-                
+                if (!valid) {
+                    NSLog(@"Invalid SHCUI geometry or color: %@", paramMetaString);
+                    continue;
+                }
+                int x = values[0], y = values[1], width = values[2], height = values[3];
+                if (CGRectIsEmpty(SHCControlPercentRect(x, y, width, height))) continue;
+                NSString *tabViewName = components[0];
+                int colorR = values[4], colorG = values[5], colorB = values[6], colorA = values[7];
+
+                if ([buttonType isEqual:@"trigCue"]) newCueIsOn = true;
                 if ([buttonType isEqual:@"trigCounter"]) {
                     newCounterIsOn = true;
-                    
-                    // 创建一个计数器，范围为 0 到 10，步长为 1，初始值为 0
-                    CustomCounter *counter = [[CustomCounter alloc] initWithRangeMin:dspFaust->getParamMin(i) max:dspFaust->getParamMax(i) step:dspFaust->getParamStep(i) init:dspFaust->getParamValue(i)];
-                    
-                    [self.customCounters setObject:counter forKey:@(i)];
-                }
-                
-                // Extract the values
-                NSString *tabViewName = components[0];
-                
-                // Use NSScanner to check the type of each component
-                NSScanner *scanner = [NSScanner scannerWithString:components[2]];
-                int x;
-                if (![scanner scanInt:&x]) {
-                    NSLog(@"Invalid type for x: %@", components[2]);
-                    _tips.text= @"Invalid type for button x";
-                    return;
-                } else {
-                    if (x < 0 || x > 100) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", x);
-                        _tips.text= @"Invalid integer button x value"; // or handle the error as needed
-                        return;
-                    }
-                }
-                
-                scanner = [NSScanner scannerWithString:components[3]];
-                int y;
-                if (![scanner scanInt:&y]) {
-                    NSLog(@"Invalid type for y: %@", components[3]);
-                    _tips.text= @"Invalid type for button y";
-                    return;
-                } else {
-                    if (y < 0 || y > 100) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", y);
-                        _tips.text= @"Invalid integer button x value"; // or handle the error as needed
-                        return;
-                    }
-                }
-                
-                scanner = [NSScanner scannerWithString:components[4]];
-                int width;
-                if (![scanner scanInt:&width]) {
-                    NSLog(@"Invalid type for width: %@", components[4]);
-                    _tips.text= @"Invalid type for button width";
-                    return;
-                } else {
-                    if (width < 0 || width > 100) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", width);
-                        _tips.text= @"Invalid integer button width value"; // or handle the error as needed
-                        return;
-                    }
-                }
-                
-                scanner = [NSScanner scannerWithString:components[5]];
-                int height;
-                if (![scanner scanInt:&height]) {
-                    NSLog(@"Invalid type for height: %@", components[5]);
-                    _tips.text= @"Invalid type for button height";
-                    return;
-                } else {
-                    if (height < 0 || height > 100) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", height);
-                        _tips.text= @"Invalid integer button height value"; // or handle the error as needed
-                        return;
-                    }
+                    CustomCounter *counter = [[[CustomCounter alloc] initWithRangeMin:dspFaust->getParamMin(i)
+                        max:dspFaust->getParamMax(i) step:dspFaust->getParamStep(i)
+                        init:dspFaust->getParamValue(i)] autorelease];
+                    self.customCounters[@(i)] = counter;
                 }
 
-                scanner = [NSScanner scannerWithString:components[6]];
-                int colorR;
-                if (![scanner scanInt:&colorR]) {
-                    NSLog(@"Invalid type for colorR: %@", components[6]);
-                    _tips.text= @"Invalid type for button colorR";
-                    return;
-                } else {
-                    if (colorR < 0 || colorR > 255) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", colorR);
-                        _tips.text= @"Invalid integer button colorR value"; // or handle the error as needed
-                        return;
-                    }
-                }
-                scanner = [NSScanner scannerWithString:components[7]];
-                int colorG;
-                if (![scanner scanInt:&colorG]) {
-                    NSLog(@"Invalid type for colorG: %@", components[7]);
-                    _tips.text= @"Invalid type for button colorG";
-                    return;
-                } else {
-                    if (colorG < 0 || colorG > 255) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", colorG);
-                        _tips.text= @"Invalid integer button colorG value"; // or handle the error as needed
-                        return;
-                    }
-                }
-                scanner = [NSScanner scannerWithString:components[8]];
-                int colorB;
-                if (![scanner scanInt:&colorB]) {
-                    NSLog(@"Invalid type for colorB: %@", components[8]);
-                    _tips.text= @"Invalid type for button colorB";
-                    return;
-                } else {
-                    if (colorB < 0 || colorB > 255) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", colorB);
-                        _tips.text= @"Invalid integer button colorB value"; // or handle the error as needed
-                        return;
-                    }
-                }
-                scanner = [NSScanner scannerWithString:components[9]];
-                int colorA;
-                if (![scanner scanInt:&colorA]) {
-                    NSLog(@"Invalid type for colorA: %@", components[9]);
-                    _tips.text= @"Invalid type for button colorA";
-                } else {
-                    if (colorA < 0 || colorA > 255) {
-                        // Integer is not within the valid range
-                        NSLog(@"Invalid integer value: %d", colorA);
-                        _tips.text= @"Invalid integer button colorA value range"; // or handle the error as needed
-                    }
-                }
                 // Now you have the button name and the coordinates (x, y) and size (width, height) (R G B)
                 // Convert the const char* parameter to an NSString
                 NSString *paramShortName = [NSString stringWithUTF8String:dspFaust->getParamShortName(i)];
@@ -708,6 +830,10 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
                 if ([buttonType isEqual:@"pad"]) {
                     NSString *padXPath = [NSString stringWithFormat:@"%@_X",paramPath];
                     NSString *padYPath = [NSString stringWithFormat:@"%@_Y",paramPath];
+                    if (![addresses containsObject:padXPath] || ![addresses containsObject:padYPath]) {
+                        NSLog(@"[SHCUI] Ignoring pad with missing axes: %@", paramPath);
+                        continue;
+                    }
                     float initValueX = scaleBackValue(dspFaust->getParamValue([padXPath UTF8String]), dspFaust->getParamMin([padXPath UTF8String]), dspFaust->getParamMax([padXPath UTF8String]));
                     [initValues addObject:@(initValueX)];
                     float initValueY = scaleBackValue(dspFaust->getParamValue([padYPath UTF8String]), dspFaust->getParamMin([padYPath UTF8String]), dspFaust->getParamMax([padYPath UTF8String]));
@@ -720,15 +846,17 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
                 
                 //NSLog(@"initValue %@: %0.2f",paramShortName, initValue);
                 
-                [self.customTabView setContentViewWithButtonType:buttonType X:x Y:y Width:width Height:height name:paramShortName path:paramPath tag:i selectedColorRed:colorR green:colorG blue:colorB alpha:colorA initValues:initValues ContentViewName:tabViewName];
+                CustomButton *control = [self.customTabView setContentViewWithButtonType:buttonType X:x Y:y Width:width Height:height
+                    name:displayLabels[paramPath] ?: paramShortName path:paramPath tag:i selectedColorRed:colorR
+                    green:colorG blue:colorB alpha:colorA initValues:initValues ContentViewName:tabViewName];
+                if (control) [self configureStyle:control];
                 
             }
             
             else {
                 // Handle incorrect format
                 NSLog(@"Incorrect format: %@", paramMetaString);
-                _tips.text= @"Incorrect MotionButton metadata format";
-                return;
+
             }
             
         }
@@ -739,7 +867,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     //paramsOn = new BOOL[_motionParamAddress.count];
     
     for(int i=0; i<dspFaust->getParamsCount(); i++){
-        NSString *data = [NSString stringWithUTF8String:dspFaust->getParamAddress(i)];
+        NSString *data = [[NSString stringWithUTF8String:dspFaust->getParamAddress(i)] lowercaseString];
         if ([data hasSuffix:@"/touchgate"]) {
             touchGateIsOn = true;
             touchGateAddress = dspFaust->getParamAddress(i);
@@ -758,7 +886,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         } else if ([data hasSuffix:@"/pitch"]) {
             pitchIsOn = true;
             pitchAddress = dspFaust->getParamAddress(i);
-        } else if ([data hasSuffix:@"/roll"]) {
+        } else if (([data hasSuffix:@"/roll"] || [data hasSuffix:@"/raw"])) {
             rollIsOn = true;
             rollAddress = dspFaust->getParamAddress(i);
         } else if ([data hasSuffix:@"/useraccx"]) {
@@ -797,112 +925,52 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
             cueAddress = dspFaust->getParamAddress(i);
             
             // TEST
+            [myCueNumArrary release];
+            [myCueTipsArrary release];
             myCueNumArrary = [[NSMutableArray alloc] init];
             myCueTipsArrary = [[NSMutableArray alloc] init];
-            
-            if (strcmp(dspFaust->getMetadata(i, "SHCUI"),"") != 0) {
-                // Convert the const char* parameter to an NSString
-                NSString *paramMetaString = [NSString stringWithUTF8String:dspFaust->getMetadata(i, "SHCUI")];
+            NSCharacterSet *space = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+            const char *rawCue = dspFaust->getMetadata(i, "touchCueManager");
+            NSString *metadata = rawCue ? [[NSString stringWithUTF8String:rawCue]
+                stringByTrimmingCharactersInSet:space] : nil;
 
-                // Split the string by space
-                NSArray *components = [paramMetaString componentsSeparatedByString:@" "];
-                
-                // Extract the values
-                NSString *buttonType = components[1];
-                
-                if (![buttonType isEqual:@"trigCue"]) {
-                    _tips.text= @"Cue metadata Only Support 'trigCue' option";
-                    return;
+            if (metadata.length) {
+                if ([metadata hasPrefix:@"{"] && [metadata hasSuffix:@"}"])
+                    metadata = [metadata substringWithRange:NSMakeRange(1, metadata.length - 2)];
+                for (NSString *entry in [metadata componentsSeparatedByString:@";"]) {
+                    NSRange separator = [entry rangeOfString:@":"];
+                    if (separator.location == NSNotFound) continue;
+                    NSString *key = [[entry substringToIndex:separator.location] stringByTrimmingCharactersInSet:space];
+                    NSString *label = [[entry substringFromIndex:NSMaxRange(separator)] stringByTrimmingCharactersInSet:space];
+                    if (label.length >= 2 && [label hasPrefix:@"'"] && [label hasSuffix:@"'"])
+                        label = [label substringWithRange:NSMakeRange(1, label.length - 2)];
+                    NSScanner *scanner = [NSScanner scannerWithString:key];
+                    int number;
+                    if (![scanner scanInt:&number] || !scanner.isAtEnd || !label.length ||
+                        number < dspFaust->getParamMin(i) || number > dspFaust->getParamMax(i)) continue;
+                    key = [NSString stringWithFormat:@"%d", number];
+                    if ([myCueNumArrary containsObject:key]) continue;
+                    [myCueNumArrary addObject:key];
+                    [myCueTipsArrary addObject:label];
                 }
-                
-            }
-            
-            if (strcmp(dspFaust->getMetadata(i, "touchCueManager"),"") != 0) {
-                
-                const char *dataParamMotionCue = dspFaust->getMetadata(i, "touchCueManager");
-                //  "{1: 'low'; 2:'mid'; 3: 'hi'}";
-                
-                NSString *inputNSString = [NSString stringWithUTF8String:dataParamMotionCue];
-                
-                // 删除多余字符
-                NSCharacterSet *characterSet = [NSCharacterSet characterSetWithCharactersInString:@"{}'"];
-                NSString *cleanedString = [[inputNSString componentsSeparatedByCharactersInSet:characterSet] componentsJoinedByString:@""];
-                
-                // 分割字符串为键值对数组
-                NSArray *pairs = [cleanedString componentsSeparatedByString:@";"];
-                
-                // 遍历键值对数组，并将键和值分别添加到相应的数组中
-                for (NSString *pair in pairs) {
-                    NSArray *components = [pair componentsSeparatedByString:@":"];
-                    if (components.count == 2) {
-                        // 获取键和值
-                        NSString *key = [components[0] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                        //                        NSString *value = [components[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                        // 获取值并添加 "Tips: " 字符串
-                        NSString *rawValue = [components[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                        NSString *value = [NSString stringWithFormat:@" %@", rawValue];
-                        
-                        // 检查键是否是大于等于0的整数
-                        NSNumberFormatter *formatter = [[NSNumberFormatter alloc] init];
-                        NSNumber *number = [formatter numberFromString:key];
-                        if (number && number.intValue >= dspFaust->getParamMin(i) && number.intValue <= dspFaust->getParamMax(i)) {
-                            
-                            [myCueNumArrary addObject:key];
-                            [myCueTipsArrary addObject:value];
-                        } else {
-                            // Integer is not within the valid range
-                            NSLog(@"Invalid integer value: %d", number.intValue);
-                            _tips.text= @"Invalid integer Cue meatadata value";
-                            return;
-                        }
-                    } else {
-                        // Handle incorrect format
-                        NSLog(@"Incorrect format: %@", pair);
-                        _tips.text= @"Incorrect Cue metadata format";
-                        return;
-                    }
-                }
-                
-                
             } else {
-                
-                // load cues
-                NSString *pathCue = [NSString stringWithFormat:@"%@/cueNums.txt", [[NSBundle mainBundle] resourcePath]];
-                
-                NSString *myTextCues = [NSString stringWithContentsOfFile:pathCue encoding:NSUTF8StringEncoding error:nil];
-                
-                NSArray *myCues = [myTextCues componentsSeparatedByString:@";\n"];
-                
-                [myCueNumArrary addObjectsFromArray:myCues];
-                
-                // load cue Tips
-                NSString *pathTips = [NSString stringWithFormat:@"%@/cueTips.txt", [[NSBundle mainBundle] resourcePath]];
-                
-                NSString *myTextTips = [NSString stringWithContentsOfFile:pathTips encoding:NSUTF8StringEncoding error:nil];
-                
-                NSArray *myTips = [myTextTips componentsSeparatedByString:@";\n"];
-                
-                [myCueTipsArrary addObjectsFromArray:myTips];
-                
+                NSBundle *bundle = [NSBundle mainBundle];
+                NSString *numbers = [NSString stringWithContentsOfFile:[bundle pathForResource:@"cueNums" ofType:@"txt"] ?: @""
+                                                            encoding:NSUTF8StringEncoding error:nil];
+                NSString *tips = [NSString stringWithContentsOfFile:[bundle pathForResource:@"cueTips" ofType:@"txt"] ?: @""
+                                                         encoding:NSUTF8StringEncoding error:nil];
+                if (numbers.length && tips.length) {
+                    [myCueNumArrary addObjectsFromArray:[numbers componentsSeparatedByString:@";\n"]];
+                    [myCueTipsArrary addObjectsFromArray:[tips componentsSeparatedByString:@";\n"]];
+                }
             }
-            
-            
-            if ([myCueTipsArrary count] != [myCueNumArrary count]) {
-                _tips.text= @"!Num of cue and tips must be same!";
-                return;
-            }
-            
-        
+            cueIsOn = myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count;
+            if (!cueIsOn) NSLog(@"[SHCUI] No valid entries for /cue");
         }
         
     }
     
-    if (!cueIsOn ) {
-        if (newCueIsOn) {
-            _tips.text= @"You're using Cue, but forgot to declare /cue ?";
-            return;
-        }
-    }
+    if (!cueIsOn && newCueIsOn) NSLog(@"[SHCUI] Cue controls have no valid /cue entries");
     
     [self initCue:nil];
     
@@ -925,211 +993,145 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     
 }
 
-- (void)startMotion
-{
-    if (_motionManager == nil)
-    {
-        _motionManager = [[CMMotionManager alloc] init];
-        //[_motionManager startAccelerometerUpdates];
-        //[_motionManager startGyroUpdates];
+- (void)resumeMotionAndGUI {
+    if (!_audioReady || !checkPass || _motionManager) return;
+    [self initFrame];
+    _motionManager = [[CMMotionManager alloc] init];
+    NSUInteger generation = ++_motionGeneration;
+    NSOperationQueue *queue = [NSOperationQueue mainQueue];
+    CMMotionManager *manager = _motionManager;
+    manager.accelerometerUpdateInterval = _motionInterval;
+    manager.gyroUpdateInterval = _motionInterval;
+    manager.deviceMotionUpdateInterval = _motionInterval;
+
+    if (manager.accelerometerAvailable)
+        [manager startAccelerometerUpdatesToQueue:queue withHandler:^(CMAccelerometerData *data, NSError *error) {
+            if (error || !data || generation != _motionGeneration || !_audioReady) return;
+            const double values[] = {data.acceleration.x, data.acceleration.y, data.acceleration.z};
+            for (int axis = 0; axis < 3; ++axis) if (std::isfinite(values[axis])) {
+                dspFaust->propagateAcc(axis, values[axis] * ONE_G);
+                dspFaustMotion->propagateAcc(axis, values[axis] * ONE_G);
+            }
+        }];
+
+    if (manager.gyroAvailable)
+        [manager startGyroUpdatesToQueue:queue withHandler:^(CMGyroData *data, NSError *error) {
+            if (error || !data || generation != _motionGeneration || !_audioReady) return;
+            const double values[] = {data.rotationRate.x, data.rotationRate.y, data.rotationRate.z};
+            for (int axis = 0; axis < 3; ++axis) if (std::isfinite(values[axis])) {
+                dspFaust->propagateGyr(axis, values[axis]);
+                dspFaustMotion->propagateGyr(axis, values[axis]);
+            }
+        }];
+
+    if (manager.deviceMotionAvailable)
+        [manager startDeviceMotionUpdatesToQueue:queue withHandler:^(CMDeviceMotion *motion, NSError *error) {
+            if (error || !motion || generation != _motionGeneration || !_audioReady) return;
+            CMQuaternion q = motion.attitude.quaternion;
+            if (!_motionPose.update(q.w, q.x, q.y, q.z)) return;
+            CMRotationMatrix m = motion.attitude.rotationMatrix;
+            dspFaust->motionRender(m.m11, m.m12, m.m13, m.m21, m.m22, m.m23, m.m31, m.m32, m.m33);
+            if (_framePending) {
+                dspFaust->initFrame();
+                _framePending = NO;
+            }
+            if (yawIsOn) dspFaust->setParamValue(yawAddress, _motionPose.yaw);
+            if (pitchIsOn) dspFaust->setParamValue(pitchAddress, _motionPose.pitch);
+            if (rollIsOn) dspFaust->setParamValue(rollAddress, _motionPose.roll);
+            if (quaternionwIsOn) dspFaust->setParamValue(quaternionwAddress, _motionPose.rotation[0]);
+            if (quaternionxIsOn) dspFaust->setParamValue(quaternionxAddress, _motionPose.rotation[1]);
+            if (quaternionyIsOn) dspFaust->setParamValue(quaternionyAddress, _motionPose.rotation[2]);
+            if (quaternionzIsOn) dspFaust->setParamValue(quaternionzAddress, _motionPose.rotation[3]);
+
+            CMAcceleration acc = motion.userAcceleration;
+            if (useraccxIsOn && std::isfinite(acc.x)) dspFaust->setParamValue(useraccxAddress, acc.x);
+            if (useraccyIsOn && std::isfinite(acc.y)) dspFaust->setParamValue(useraccyAddress, acc.y);
+            if (useracczIsOn && std::isfinite(acc.z)) dspFaust->setParamValue(useracczAddress, acc.z);
+        }];
+
+    if ((magneticHeadingIsOn || setref_compIsOn) && [CLLocationManager headingAvailable]) {
+        _locationManager = [[CLLocationManager alloc] init];
+        _locationManager.delegate = self;
+        _locationManager.headingFilter = 5;
+        [_locationManager startUpdatingHeading];
     }
-    
-    if (magneticHeadingIsOn) {
-        if (_locationManager == nil) {
-            
-            _locationManager = [[CLLocationManager alloc] init];
-            _locationManager.delegate = self;
-            _locationManager.desiredAccuracy = kCLLocationAccuracyBest;
-            _locationManager.distanceFilter = kCLHeadingFilterNone;
-            _locationManager.headingFilter = 5;//kCLHeadingFilterNone;
-            magnetic = 0;
-            offset = 0;
-            [_locationManager startUpdatingHeading];
-        }
-    }
+    [self startUpdateGUI];
 }
 
-// Stop updating sensors
-- (void)stopMotion
-{
-    if (_motionManager != nil)
-    {
-        [_motionManager stopAccelerometerUpdates];
-        [_motionManager stopGyroUpdates];
-        [_motionManager stopDeviceMotionUpdates];
-        _motionManager = nil;
-        
-    }
-    
-    if (magneticHeadingIsOn) {
-        if (_locationManager != nil) {
-            
-            [_locationManager stopUpdatingHeading];
-            _locationManager = nil;
-        }
-    }
+- (void)stopMotion {
+    ++_motionGeneration;
+    [_motionManager stopAccelerometerUpdates];
+    [_motionManager stopGyroUpdates];
+    [_motionManager stopDeviceMotionUpdates];
+    [_motionManager release];
+    _motionManager = nil;
+    [_locationManager stopUpdatingHeading];
+    _locationManager.delegate = nil;
+    [_locationManager release];
+    _locationManager = nil;
 }
 
-- (void)didReceiveMemoryWarning {
-    [super didReceiveMemoryWarning];
-    
+- (void)releasePerformanceTouches {
+    [self cancelShcuiEditor];
+    for (CustomButton *button in self.customTabView.customButtons) [button cancelInput];
+    [self releaseScreenTouch];
 }
 
-/*
- - (void)startUpdate
- {
- 
- _sensorTimer = [NSTimer scheduledTimerWithTimeInterval:1.f/(SR/bufferSize) target:self
- selector:@selector(updateMotion) userInfo:nil repeats:YES];
- 
- }
- 
- // Stop updating
- - (void)stopUpdate
- {
- 
- [_sensorTimer invalidate];
- 
- 
- }
- 
- 
- - (void)updateMotion
- {
- 
- dspFaust->propagateAcc(0, _motionManager.accelerometerData.acceleration.x * ONE_G);
- dspFaust->propagateAcc(1, _motionManager.accelerometerData.acceleration.y * ONE_G);
- dspFaust->propagateAcc(2, _motionManager.accelerometerData.acceleration.z * ONE_G);
- dspFaust->propagateGyr(0, _motionManager.gyroData.rotationRate.x);
- dspFaust->propagateGyr(1, _motionManager.gyroData.rotationRate.y);
- dspFaust->propagateGyr(2, _motionManager.gyroData.rotationRate.z);
- 
- dspFaustMotion->propagateAcc(0, _motionManager.accelerometerData.acceleration.x * ONE_G);
- dspFaustMotion->propagateAcc(1, _motionManager.accelerometerData.acceleration.y * ONE_G);
- dspFaustMotion->propagateAcc(2, _motionManager.accelerometerData.acceleration.z * ONE_G);
- dspFaustMotion->propagateGyr(0, _motionManager.gyroData.rotationRate.x);
- dspFaustMotion->propagateGyr(1, _motionManager.gyroData.rotationRate.y);
- dspFaustMotion->propagateGyr(2, _motionManager.gyroData.rotationRate.z);
- 
- 
- }
- */
-
-- (void)startAccelerometer
-{
-    
-    CGFloat updateInterval = 1.f/(SR/bufferSize);
-    [_motionManager setAccelerometerUpdateInterval:updateInterval];
-    NSOperationQueue *AccelerometerQueue = [[NSOperationQueue alloc] init];
-    [_motionManager startAccelerometerUpdatesToQueue: AccelerometerQueue
-                                         withHandler:^(CMAccelerometerData *accelerometerData, NSError *error){
-                                             [[NSOperationQueue mainQueue] addOperationWithBlock:^{
-                                                 
-                                                 dspFaust->propagateAcc(0, accelerometerData.acceleration.x * ONE_G);
-                                                 dspFaust->propagateAcc(1, accelerometerData.acceleration.y * ONE_G);
-                                                 dspFaust->propagateAcc(2, accelerometerData.acceleration.z * ONE_G);
-                                                 dspFaustMotion->propagateAcc(0, accelerometerData.acceleration.x * ONE_G);
-                                                 dspFaustMotion->propagateAcc(1, accelerometerData.acceleration.y * ONE_G);
-                                                 dspFaustMotion->propagateAcc(2, accelerometerData.acceleration.z * ONE_G);
-                                                 
-                                             }];
-                                         }];
-    
+- (void)appResignedActive:(NSNotification *)notification {
+    [self releasePerformanceTouches];
+    [self stopMotion];
+    [self stopUpdateGUI];
 }
 
-- (void)startGyroscope
-{
-    
-    CGFloat updateInterval = 1.f/(SR/bufferSize);
-    [_motionManager setGyroUpdateInterval:updateInterval];
-    NSOperationQueue *GyroscopeQueue = [[NSOperationQueue alloc] init];
-    [_motionManager startGyroUpdatesToQueue: GyroscopeQueue
-                                withHandler:^(CMGyroData *gyroData, NSError *error){
-                                    [[NSOperationQueue mainQueue] addOperationWithBlock:^{
-                                        
-                                        dspFaust->propagateGyr(0, gyroData.rotationRate.x);
-                                        dspFaust->propagateGyr(1, gyroData.rotationRate.y);
-                                        dspFaust->propagateGyr(2, gyroData.rotationRate.z);
-                                        dspFaustMotion->propagateGyr(0, gyroData.rotationRate.x);
-                                        dspFaustMotion->propagateGyr(1, gyroData.rotationRate.y);
-                                        dspFaustMotion->propagateGyr(2, gyroData.rotationRate.z);
-                                        
-                                    }];
-                                }];
-    
+- (void)appEnteredBackground:(NSNotification *)notification {
+    [self requestAudio:NO];
 }
 
+- (void)appBecameActive:(NSNotification *)notification {
+    if (!_audioInterrupted) [self requestAudio:YES];
+}
 
-- (void)startRotationMatrix
-{
-    
-    CGFloat updateInterval = 1.f/(SR/bufferSize);
-    //referenceAttitude = _motionManager.deviceMotion.attitude;
-    // delay pour init frame
-    dispatch_time_t popTime = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC));
-    dispatch_after(popTime, dispatch_get_main_queue(), ^(void){
-        [self initFrame];
+- (void)audioInterrupted:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL began = [notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]
+                     == AVAudioSessionInterruptionTypeBegan;
+        _audioInterrupted = began;
+        [self requestAudio:!began && [UIApplication sharedApplication].applicationState == UIApplicationStateActive
+                                    && ([notification.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue]
+                                        & AVAudioSessionInterruptionOptionShouldResume)];
     });
-    [_motionManager setDeviceMotionUpdateInterval:updateInterval];
-    NSOperationQueue *rotationMatrixQueue = [[NSOperationQueue alloc] init];
-    [_motionManager startDeviceMotionUpdatesToQueue: rotationMatrixQueue
-                                        withHandler:^(CMDeviceMotion* motion, NSError* error){
-                                            
-                                            [[NSOperationQueue mainQueue] addOperationWithBlock:^{
-                                                
-                                                dspFaust->motionRender(motion.attitude.rotationMatrix.m11,motion.attitude.rotationMatrix.m12,motion.attitude.rotationMatrix.m13,motion.attitude.rotationMatrix.m21,motion.attitude.rotationMatrix.m22,motion.attitude.rotationMatrix.m23,motion.attitude.rotationMatrix.m31,motion.attitude.rotationMatrix.m32,motion.attitude.rotationMatrix.m33);
-                                                
-                                                // set reference frame
-                                                if (referenceAttitude != nil) {
-                                                    [motion.attitude multiplyByInverseOfAttitude:referenceAttitude];
-                                                }
-                                                
-                                                if (yawIsOn) {
-                                                    dspFaust->setParamValue(yawAddress, motion.attitude.yaw);
-                                                }
-                                                if (pitchIsOn) {
-                                                    dspFaust->setParamValue(pitchAddress, motion.attitude.pitch);
-                                                }
-                                                if (rollIsOn) {
-                                                    dspFaust->setParamValue(rollAddress, motion.attitude.roll);
-                                                }
-                                                if (useraccxIsOn) {
-                                                    dspFaust->setParamValue(useraccxAddress, motion.userAcceleration.x);
-                                                }
-                                                if (useraccyIsOn) {
-                                                    dspFaust->setParamValue(useraccyAddress, motion.userAcceleration.y);
-                                                }
-                                                if (useracczIsOn) {
-                                                    dspFaust->setParamValue(useracczAddress, motion.userAcceleration.z);
-                                                }
-                                                if (quaternionwIsOn) {
-                                                    dspFaust->setParamValue(quaternionwAddress, motion.attitude.quaternion.w);
-                                                }
-                                                if (quaternionxIsOn) {
-                                                    dspFaust->setParamValue(quaternionxAddress, motion.attitude.quaternion.x);
-                                                }
-                                                if (quaternionyIsOn) {
-                                                    dspFaust->setParamValue(quaternionyAddress, motion.attitude.quaternion.y);
-                                                }
-                                                if (quaternionzIsOn) {
-                                                    dspFaust->setParamValue(quaternionzAddress, motion.attitude.quaternion.z);
-                                                }
-                                                
-                                            }];
-                                        }];
-    
 }
 
--(void) initFrame {
-    
-    if (_motionManager!=nil) {
-        
-        // using the calcul de matrix for rotation matrix(compatible with previous version), using the global reference way for others(yaw/quatarnion)
-        dspFaust->initFrame();
-        referenceAttitude = [_motionManager.deviceMotion.attitude copy];
+- (void)requestAudio:(BOOL)start {
+    if (!_dspReady) return;
+    if (!start) {
+        [self appResignedActive:nil];
+        _audioReady = NO;
     }
-    
-    
+    NSUInteger request = ++_audioRequest;
+    dispatch_async(_audioQueue, ^{
+        BOOL running = NO;
+        if (start) {
+            BOOL session = [[AVAudioSession sharedInstance] setActive:YES error:nil];
+            if (session) {
+                BOOL motion = dspFaustMotion->isRunning() || dspFaustMotion->start();
+                running = motion && (dspFaust->isRunning() || dspFaust->start());
+            }
+        } else {
+            if (dspFaust->isRunning()) dspFaust->stop();
+            if (dspFaustMotion->isRunning()) dspFaustMotion->stop();
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (request != _audioRequest) return;
+            _audioReady = running && [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+            if (_audioReady) [self resumeMotionAndGUI];
+        });
+    });
+}
+
+- (void)initFrame {
+    _motionPose.reset();
+    _framePending = YES;
 }
 
 - (IBAction)setRef:(id)sender {
@@ -1143,6 +1145,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateHeading:(CLHeading *)newHeading{
     
+    if (manager != _locationManager || !_audioReady || newHeading.headingAccuracy < 0) return;
     magnetic = newHeading.magneticHeading;
     
     if (magnetic-offset>0) {
@@ -1166,6 +1169,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)startUpdateGUI
 {
+    if (_guiTimer) return;
     _guiTimer = [NSTimer scheduledTimerWithTimeInterval:1./kGUIUpdateRate target:self
                                                selector:@selector(updateGUI) userInfo:nil repeats:YES];
 }
@@ -1174,11 +1178,13 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 - (void)stopUpdateGUI
 {
     [_guiTimer invalidate];
+    _guiTimer = nil;
 }
 
 
 - (void)updateGUI
 {
+    if (!_audioReady) return;
     if (stateIsOn) {
         _tips.text = [NSString stringWithFormat:@"State = %1.f", dspFaust->getParamValue(stateAddress)];
     }
@@ -1210,134 +1216,62 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         [self sendValueToVumeter:button];
     }
     
-    if (dspFaust->getOSCIsOn() or dspFaust->getMIDIIsOn()) {
-        for (CustomButton *button in self.customTabView.customButtons) {
-            if (![self.customTabView.customBargraphs containsObject:button]) {
-                // Perform actions for buttons not in customBargraphs
-                //NSLog(@"Button not in customBargraphs: %@", button);
-                [self sendValueToTouchUI:button];
-            }
+    for (CustomButton *button in [self.customTabView activePageControls]) {
+        if (button.enumValues.count || button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
+            [self refreshStyledInput:button];
+        } else if ((dspFaust->getOSCIsOn() || dspFaust->getMIDIIsOn()) &&
+                   ![button.customButtonType hasSuffix:@"bargraph"]) {
+            [self sendValueToTouchUI:button];
         }
     }
 
 }
 
-- (void) touchesBegan:(NSSet *)touches
-            withEvent:(UIEvent *)event {
-    
-    UITouch *touch = [touches anyObject];
+- (void)sendScreenTouch:(UITouch *)touch {
     CGPoint point = [touch locationInView:self.view];
-    
-    CGFloat screenWidth = [[UIScreen mainScreen] bounds].size.width;
-    CGFloat screenHeight = [[UIScreen mainScreen] bounds].size.height;
-    
-    if (point.y < screenHeight/2) {
-        
-        CGFloat pointX = point.x/screenWidth;
-        CGFloat pointY = point.y/(screenHeight/2);
-        
-        if (touchGateIsOn) {
-            dspFaust->setParamValue(touchGateAddress, 1);
-            _touch.alpha=1;
-        }
-        
-        if (cueIsOn and !newCueIsOn) {
-            [self counter];
-            _touch.alpha=1;
-        }
-        
-        if (screenXIsOn) {
-            dspFaust->setParamValue(screenXAddress, pointX);
-            _touch.alpha=1;
-        }
-        if (screenYIsOn) {
-            dspFaust->setParamValue(screenYAddress, (1.f-pointY));
-            _touch.alpha=1;
-        }
-        
-    }
-    
+    CGSize size = self.view.bounds.size;
+    if (size.width <= 0 || size.height <= 0) return;
+    if (screenXIsOn) dspFaust->setParamValue(screenXAddress, MIN(MAX(point.x / size.width, 0), 1));
+    if (screenYIsOn) dspFaust->setParamValue(screenYAddress, 1 - MIN(MAX(point.y / (size.height / 2), 0), 1));
 }
 
-- (void) touchesMoved:(NSSet *)touches
-            withEvent:(UIEvent *)event {
-    
-    UITouch *touch = [touches anyObject];
-    CGPoint point = [touch locationInView:self.view];
-    
-    CGFloat screenWidth = [[UIScreen mainScreen] bounds].size.width;
-    CGFloat screenHeight = [[UIScreen mainScreen] bounds].size.height;
-    
-    if (point.y < screenHeight/2) {
-        
-        CGFloat pointX = point.x/screenWidth;
-        CGFloat pointY = point.y/(screenHeight/2);
-        
-        if (screenXIsOn) {
-            dspFaust->setParamValue(screenXAddress, pointX);
-        }
-        if (screenYIsOn) {
-            dspFaust->setParamValue(screenYAddress, (1.f-pointY));
-        }
-        
-    }
-    
-    
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!_audioReady || _screenTouch || self.myCustomSettingView.superview ||
+        !(touchGateIsOn || screenXIsOn || screenYIsOn || (cueIsOn && !newCueIsOn))) return;
+    UITouch *touch = touches.anyObject;
+    if ([touch locationInView:self.view].y >= self.view.bounds.size.height / 2) return;
+    _screenTouch = [touch retain];
+    if (touchGateIsOn) dspFaust->setParamValue(touchGateAddress, 1);
+    if (cueIsOn && !newCueIsOn) [self counter];
+    _touch.alpha = 1;
+    [self sendScreenTouch:touch];
 }
 
-- (void) touchesEnded:(NSSet *)touches
-            withEvent:(UIEvent *)event {
-    
-    UITouch *touch = [touches anyObject];
-    CGPoint point = [touch locationInView:self.view];
-    
-    CGFloat screenWidth = [[UIScreen mainScreen] bounds].size.width;
-    CGFloat screenHeight = [[UIScreen mainScreen] bounds].size.height;
-    
-    if (point.y < screenHeight/2) {
-        
-        CGFloat pointX = point.x/screenWidth;
-        CGFloat pointY = point.y/(screenHeight/2);
-        
-        if (touchGateIsOn) {
-            dspFaust->setParamValue(touchGateAddress, 0);
-            _touch.alpha=0.1;
-        }
-        
-        if (cueIsOn and !newCueIsOn) {
-            _touch.alpha=0.1;
-        }
-        
-        if (screenXIsOn) {
-            dspFaust->setParamValue(screenXAddress, pointX);
-            _touch.alpha=0.1;
-        }
-        
-        if (screenYIsOn) {
-            dspFaust->setParamValue(screenYAddress, (1.f-pointY));
-            _touch.alpha=0.1;
-        }
-    } else {
-        
-        if (touchGateIsOn) {
-            _touch.alpha=0.1;
-        }
-        
-        if (screenXIsOn) {
-            _touch.alpha=0.1;
-        }
-        
-        if (screenYIsOn) {
-            _touch.alpha=0.1;
-        }
-        
-    }
-    
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (_audioReady && _screenTouch && [touches containsObject:_screenTouch]) [self sendScreenTouch:_screenTouch];
 }
 
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!_screenTouch || ![touches containsObject:_screenTouch]) return;
+    if (_audioReady) [self sendScreenTouch:_screenTouch];
+    [self releaseScreenTouch];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (_screenTouch && [touches containsObject:_screenTouch]) [self releaseScreenTouch];
+}
+
+- (void)releaseScreenTouch {
+    if (!_screenTouch) return;
+    [_screenTouch release];
+    _screenTouch = nil;
+    if (_audioReady && touchGateIsOn) dspFaust->setParamValue(touchGateAddress, 0);
+    _touch.alpha = 0.1;
+}
 
 -(void) counter {
-    
+    if (cueIndexNext < 0 || cueIndexNext >= (NSInteger)myCueNumArrary.count ||
+        myCueNumArrary.count != myCueTipsArrary.count) return;
     
     cueIndex = cueIndexNext;
     cueNum = [[myCueNumArrary objectAtIndex:cueIndex] integerValue];
@@ -1346,7 +1280,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     if (cueIsOn) {
         dspFaust->setParamValue(cueAddress, cueNum);
     }
-    if (cueIndexNext < [myCueNumArrary count] -1) {
+    if (cueIndexNext + 1 < (NSInteger)myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndexNext++;
         cueNumNext = [[myCueNumArrary objectAtIndex:cueIndexNext] integerValue];
         _cueNext.text= [NSString stringWithFormat:@"%ld",(long)cueNumNext];
@@ -1416,11 +1350,11 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (IBAction)initCue:(id)sender {
     
-    if (cueIsOn) {
+    if (cueIsOn && myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndex = 0;
         cueNum = [[myCueNumArrary objectAtIndex:cueIndex] integerValue];
         _cue.text= [NSString stringWithFormat:@"%ld",(long)cueNum];
-        cueIndexNext = 1;
+        cueIndexNext = MIN(1, (NSInteger)myCueNumArrary.count - 1);
         cueNumNext = [[myCueNumArrary objectAtIndex:cueIndexNext] integerValue];
         _cueNext.text= [NSString stringWithFormat:@"%ld",(long)cueNumNext];
         
@@ -1445,7 +1379,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (IBAction)nextCue:(id)sender {
     
-    if (cueIndexNext < [myCueNumArrary count] -1) {
+    if (cueIndexNext + 1 < (NSInteger)myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndexNext++;
         cueNumNext = [[myCueNumArrary objectAtIndex:cueIndexNext] integerValue];
         _cueNext.text= [NSString stringWithFormat:@"%ld",(long)cueNumNext];
@@ -1456,7 +1390,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (IBAction)prevCue:(id)sender {
     
-    if (cueIndexNext > 0) {
+    if (cueIndexNext > 0 && cueIndexNext <= (NSInteger)myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndexNext--;
         cueNumNext = [[myCueNumArrary objectAtIndex:cueIndexNext] integerValue];
         _cueNext.text= [NSString stringWithFormat:@"%ld",(long)cueNumNext];
@@ -1545,6 +1479,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     [self pickerView:self.myCustomSettingView.pickerView2 didSelectRow:0 inComponent:0];
     
     
+    [self releasePerformanceTouches];
     [self.customTabView removeFromSuperview];
     self.customTabView = nil;
     
@@ -1591,7 +1526,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     
 
    
-    [self.additionalButtonView removeFromSuperview];
+    [self releasePerformanceTouches];
+    [self.customTabView removeFromSuperview];
     
     // 创建另一个标签页
     // between tips and setting button
@@ -1785,6 +1721,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 
 - (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (_audioQueue) dispatch_release(_audioQueue);
     [_touch release];
     [_cue release];
     [_tips release];
@@ -1805,6 +1743,10 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     [_nextCueText release];
     [_cueText release];
     [_setRefrence release];
+    [_editingControl release];
+    [myCueNumArrary release];
+    [myCueTipsArrary release];
+    [_screenTouch release];
     [super dealloc];
 }
 - (void)viewDidUnload {

@@ -487,12 +487,12 @@ private:
     void init(dsp* mono_dsp,audio* driver);
 
     //-------------- dspFaust.h
-    float matrixA[3][3]; // realtime input Data from IMU9
-    float matrixB[3][3]; // matrix setRef with Absolute orientation technique ( like Mpod )
-    float matrixC[3][3]; // Matrix data out use for absolute orientation ( like Mpod )
-    float matrixD[3][3]; // Matrix setRef basic ( usefull for SHC & GuitareMotion )
+    float matrixA[3][3] = {}; // realtime input Data from IMU9
+    float matrixB[3][3] = {{1,0,0},{0,1,0},{0,0,1}}; // matrix setRef with Absolute orientation technique ( like Mpod )
+    float matrixC[3][3] = {}; // Matrix data out use for absolute orientation ( like Mpod )
+    float matrixD[3][3] = {{1,0,0},{0,1,0},{0,0,1}}; // Matrix setRef basic ( usefull for SHC & GuitareMotion )
 
-    int paramsMotionNum;
+    int paramsMotionNum = 0;
     std::vector<std::string>AddressInit;
     std::vector< std::vector<std::string> >paramsAddressList;
     std::vector<bool>paramsOn;

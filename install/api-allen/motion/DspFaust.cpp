@@ -17,6 +17,7 @@
  ************************************************************************
  ************************************************************************/
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -493,6 +494,8 @@ void DspFaust::initFrame(){
 
     float detA=a11*a22*a33+a21*a32*a13+a31*a12*a23-a11*a32*a23-a31*a22*a13-a21*a12*a33;
 
+    if (!std::isfinite(detA) || std::fabs(detA) < 1e-6f) return;
+
     matrixB[0][0] =(1/detA)*(a22*a33-a23*a32);
     matrixB[0][1] =(1/detA)*(a13*a32-a12*a33);
     matrixB[0][2] =(1/detA)*(a12*a23-a13*a22);
@@ -523,7 +526,12 @@ void DspFaust::initFrame(){
 
     void DspFaust::checkAdress() {
 
-        paramsMotionNum = fDSPFAUSTMOTION->getOutputChannelNum();
+        for (const auto& gate : paramsMotionGates)
+            fDSPFAUSTMOTION->setParamValue(gate.c_str(), 0);
+        paramsMotionGates.clear();
+        paramsKeys.clear();
+        paramsOn.clear();
+        paramsAddressList.clear();
 
 
         for(int i=0; i<fDSPFAUSTMOTION->getParamsCount(); i++){
@@ -539,6 +547,7 @@ void DspFaust::initFrame(){
 
         }
 
+        paramsMotionNum = std::min(fDSPFAUSTMOTION->getOutputChannelNum(), (int)paramsKeys.size());
         for(int i=0; i<getParamsCount(); i++){
             const char* data = getMetadata(i, "motion");
             if (data != nullptr) {
