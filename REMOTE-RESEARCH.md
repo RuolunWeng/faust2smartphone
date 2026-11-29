@@ -68,7 +68,9 @@ the chain, address and dates. Release builds use system trust.
 - Xcode 26.3 built the standard and Remote Only exports for the simulator and
   built the signed Remote Only export for iPhone. The signed build was installed
   as `StandaloneRelay` on the iPhone SE. The updated device build uses a
-  Debug-only CA configured for the lab host.
+  Debug-only CA configured for the lab host. After that update, the user
+  scanned the QR on the iPhone SE, joined a group and confirmed that the host
+  meter rose while holding the gate and returned to zero on release.
 - The simulator launched the regular export and entered the existing audio
   initializer. UI tests also opened the local instrument from the opted-in
   launcher and joined a LAN room as the second client. They found the assigned
