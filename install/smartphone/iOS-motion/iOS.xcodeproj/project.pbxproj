@@ -55,6 +55,10 @@
 		F6823B4C2BA37FC400C9AB86 /* CustomTabView.mm in Sources */ = {isa = PBXBuildFile; fileRef = F6823B492BA37FC400C9AB86 /* CustomTabView.mm */; };
 		F6FA41392BA9F5340041BBDE /* CustomSettingView.mm in Sources */ = {isa = PBXBuildFile; fileRef = F6FA41352BA9F5340041BBDE /* CustomSettingView.mm */; };
 		F6FA413A2BA9F5340041BBDE /* CustomButton.mm in Sources */ = {isa = PBXBuildFile; fileRef = F6FA41372BA9F5340041BBDE /* CustomButton.mm */; };
+		F37A61000000000000000001 /* RemoteModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F37A60000000000000000001 /* RemoteModel.swift */; };
+		F37A61000000000000000002 /* RemoteRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F37A60000000000000000002 /* RemoteRelay.swift */; };
+		F37A61000000000000000003 /* RemotePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F37A60000000000000000003 /* RemotePanel.swift */; };
+		F37A61000000000000000004 /* SHCRemoteSurface.mm in Sources */ = {isa = PBXBuildFile; fileRef = F37A60000000000000000004 /* SHCRemoteSurface.mm */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -146,6 +150,11 @@
 		F6FA41362BA9F5340041BBDE /* CustomButton.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CustomButton.h; sourceTree = "<group>"; };
 		F6FA41372BA9F5340041BBDE /* CustomButton.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = CustomButton.mm; sourceTree = "<group>"; };
 		F6FA41382BA9F5340041BBDE /* CustomSettingView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CustomSettingView.h; sourceTree = "<group>"; };
+		F37A60000000000000000001 /* RemoteModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteModel.swift; sourceTree = "<group>"; };
+		F37A60000000000000000002 /* RemoteRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteRelay.swift; sourceTree = "<group>"; };
+		F37A60000000000000000003 /* RemotePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePanel.swift; sourceTree = "<group>"; };
+		F37A60000000000000000004 /* SHCRemoteSurface.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = SHCRemoteSurface.mm; sourceTree = "<group>"; };
+		F37A60000000000000000005 /* SHCRemoteSurface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = SHCRemoteSurface.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -395,6 +404,11 @@
 				C93C18EF1E5BA375001551E3 /* AppDelegate.mm */,
 				C93C18F01E5BA375001551E3 /* main.m */,
 				C93C18FF1E5BA526001551E3 /* Info.plist */,
+				F37A60000000000000000001 /* RemoteModel.swift */,
+				F37A60000000000000000002 /* RemoteRelay.swift */,
+				F37A60000000000000000003 /* RemotePanel.swift */,
+				F37A60000000000000000004 /* SHCRemoteSurface.mm */,
+				F37A60000000000000000005 /* SHCRemoteSurface.h */,
 				4B35040A1C10A57C009F7680 /* osclib */,
 			);
 			path = iOS;
@@ -494,6 +508,10 @@
 				C9D94E5F1E79631D003A187A /* DspFaustMotion.cpp in Sources */,
 				4B3504F01C10A57D009F7680 /* OSCControler.cpp in Sources */,
 				C93C18F51E5BA375001551E3 /* AppDelegate.mm in Sources */,
+				F37A61000000000000000001 /* RemoteModel.swift in Sources */,
+				F37A61000000000000000002 /* RemoteRelay.swift in Sources */,
+				F37A61000000000000000003 /* RemotePanel.swift in Sources */,
+				F37A61000000000000000004 /* SHCRemoteSurface.mm in Sources */,
 				C93C18F31E5BA375001551E3 /* ViewController.mm in Sources */,
 				4B3504EA1C10A57D009F7680 /* OSCStream.cpp in Sources */,
 				4B3504FC1C10A57D009F7680 /* winthreads_impl.cpp in Sources */,
@@ -632,6 +650,10 @@
 				SHC_SNDFILE_LDFLAGS = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.AllenSmartFaust;
 				PRODUCT_MODULE_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
+				SWIFT_OBJC_BRIDGING_HEADER = "iOS/SHCRemoteSurface.h";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "SHCStandalone-Swift.h";
+				SWIFT_VERSION = 5.0;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
 				WRAPPER_EXTENSION = app;
@@ -670,6 +692,9 @@
 				SHC_SNDFILE_LDFLAGS = "";
 				PRODUCT_BUNDLE_IDENTIFIER = com.AllenSmartFaust;
 				PRODUCT_MODULE_NAME = "$(TARGET_NAME)";
+				SWIFT_OBJC_BRIDGING_HEADER = "iOS/SHCRemoteSurface.h";
+				SWIFT_OBJC_INTERFACE_HEADER_NAME = "SHCStandalone-Swift.h";
+				SWIFT_VERSION = 5.0;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
 				WRAPPER_EXTENSION = app;

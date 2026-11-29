@@ -1,0 +1,254 @@
+import Foundation
+#if DEBUG
+import Security
+#endif
+
+private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate {
+    #if DEBUG
+    // This optional anchor is configured by the developer in a generated Debug app.
+    // An exact host and port keep the lab CA out of other connections.
+    func urlSession(
+        _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let origin = challenge.protectionSpace
+        let bundle = Bundle.main
+        guard origin.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let host = bundle.object(forInfoDictionaryKey: "SHCLabRelayHost") as? String,
+              let port = bundle.object(forInfoDictionaryKey: "SHCLabRelayPort") as? Int,
+              origin.host.caseInsensitiveCompare(host) == .orderedSame, origin.port == port,
+              let encoded = bundle.object(forInfoDictionaryKey: "SHCLabRelayCA") as? String
+        else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard let trust = origin.serverTrust,
+              let root = Data(base64Encoded: encoded),
+              let anchor = SecCertificateCreateWithData(nil, root as CFData),
+              SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, origin.host as CFString)) == errSecSuccess,
+              SecTrustSetAnchorCertificates(trust, [anchor] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+    #endif
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+public actor RemoteRelay {
+    private let session: URLSession
+    private var started = false
+    private var handshakeTimedOut = false
+    private var socket: URLSessionWebSocketTask?
+    private var heartbeat: Task<Void, Never>?
+    private var inputs: [String] = []
+    private var inputIndices: [String: Int] = [:]
+    private var outputs: [String] = []
+
+    public init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = true
+        session = URLSession(configuration: configuration, delegate: RelaySessionDelegate(), delegateQueue: nil)
+    }
+
+    public func connect(_ pairing: RemotePairing) async throws -> RemoteSnapshot {
+        try Task.checkCancellation()
+        guard !started else { throw RemoteFailure.closed }
+        started = true
+        let task = session.webSocketTask(with: pairing.relayURL)
+        task.maximumMessageSize = 512 * 1024
+        socket = task
+        task.resume()
+        let timer = Task {
+            do { try await Task.sleep(nanoseconds: 25_000_000_000) }
+            catch { return }
+            guard socket === task else { return }
+            handshakeTimedOut = true
+            task.cancel(with: .goingAway, reason: nil)
+        }
+        defer { timer.cancel() }
+
+        do {
+            let id = UUID().uuidString.lowercased()
+            try await send(["token": pairing.token, "role": "remote", "id": id], to: task, framed: false)
+            guard try await receiveText(from: task) == "ok" else { throw RemoteFailure.refused }
+            try await send(["type": "hello", "v": 1, "id": id, "token": pairing.token, "mode": "bi"], to: task)
+            let welcome = try await receiveFrame(from: task)
+            if welcome.type == "reject" { throw RemoteFailure.refused }
+            guard socket === task, welcome.type == "welcome", welcome.v == 1, welcome.mode == "bi",
+                  let json = welcome.json, let input = welcome.inputs, let output = welcome.outputs,
+                  let values = welcome.values, let meters = welcome.outputValues,
+                  input.count == values.count, output.count == meters.count,
+                  Set(input).count == input.count, Set(output).count == output.count,
+                  Set(input).isDisjoint(with: output) else { throw RemoteFailure.incompatibleHost }
+            let descriptor = try RemoteDescriptor(json: json)
+            let known = Set(descriptor.controls.map(\.address))
+            guard Set(input).isSubset(of: known), Set(output).isSubset(of: known)
+            else { throw RemoteFailure.incompatibleHost }
+
+            inputs = input
+            inputIndices = Dictionary(uniqueKeysWithValues: input.enumerated().map { ($0.element, $0.offset) })
+            outputs = output
+            startHeartbeat(using: task)
+            return RemoteSnapshot(
+                descriptor: descriptor, group: welcome.group,
+                values: Dictionary(uniqueKeysWithValues: zip(input, values)),
+                meters: Dictionary(uniqueKeysWithValues: zip(output, meters))
+            )
+        } catch {
+            if socket === task { close() }
+            if handshakeTimedOut { throw RemoteFailure.handshakeTimedOut }
+            throw error
+        }
+    }
+
+    public func setParameter(_ address: String, to value: Double) async throws {
+        guard let task = socket else { throw RemoteFailure.closed }
+        guard let index = inputIndices[address], value.isFinite else { throw RemoteFailure.unknownControl }
+        try await send(["type": "param", "i": index, "value": value], to: task)
+    }
+
+    // A single consumer owns the receive loop for this prototype.
+    public func nextEvent() async throws -> RemoteEvent {
+        guard let task = socket else { throw RemoteFailure.closed }
+        do {
+            while socket === task {
+                let frame = try await receiveFrame(from: task)
+                guard socket === task else { return .disconnected }
+                switch frame.type {
+                case "sync":
+                    guard let index = frame.i, inputs.indices.contains(index), let value = frame.value
+                    else { throw RemoteFailure.invalidMessage }
+                    return .parameter(inputs[index], value)
+                case "out":
+                    guard let values = frame.values else { throw RemoteFailure.invalidMessage }
+                    let indices = frame.indices ?? Array(values.indices)
+                    guard indices.count == values.count, Set(indices).count == indices.count,
+                          indices.allSatisfy(outputs.indices.contains) else { throw RemoteFailure.invalidMessage }
+                    return .meters(Dictionary(uniqueKeysWithValues: zip(indices.map { outputs[$0] }, values)))
+                case "bye":
+                    close()
+                    return .disconnected
+                case "chunk":
+                    // Large snapshots need the version 1 chunk assembler before rollout.
+                    throw RemoteFailure.incompatibleHost
+                default:
+                    continue
+                }
+            }
+            return .disconnected
+        } catch {
+            if socket === task { close() }
+            throw error
+        }
+    }
+
+    public func disconnect() async {
+        guard let task = socket else { close(); return }
+        heartbeat?.cancel()
+        let deadline = Task {
+            do { try await Task.sleep(nanoseconds: 500_000_000) }
+            catch { return }
+            closeIfCurrent(task)
+        }
+        defer { deadline.cancel() }
+        try? await send(["type": "bye", "reason": "bye"], to: task)
+        closeIfCurrent(task)
+    }
+
+    public func close() {
+        started = true
+        heartbeat?.cancel()
+        heartbeat = nil
+        socket?.cancel(with: .normalClosure, reason: nil)
+        session.invalidateAndCancel()
+        socket = nil
+        inputs = []
+        inputIndices = [:]
+        outputs = []
+    }
+
+    private func startHeartbeat(using task: URLSessionWebSocketTask) {
+        heartbeat = Task { [weak self] in
+            var sequence = 0
+            do {
+                while !Task.isCancelled {
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    guard let self else { return }
+                    sequence += 1
+                    try await self.send([
+                        "type": "ping", "s": sequence, "t0": ProcessInfo.processInfo.systemUptime * 1000
+                    ], to: task)
+                }
+            } catch {
+                if !Task.isCancelled { await self?.closeIfCurrent(task) }
+            }
+        }
+    }
+
+    private func closeIfCurrent(_ task: URLSessionWebSocketTask) {
+        if socket === task { close() }
+    }
+
+    private func send(_ value: [String: Any], to task: URLSessionWebSocketTask, framed: Bool = true) async throws {
+        let bytes = try JSONSerialization.data(withJSONObject: value)
+        let json = String(decoding: bytes, as: UTF8.self)
+        try await task.send(.string(framed ? "c" + json : json))
+    }
+
+    private func receiveText(from task: URLSessionWebSocketTask) async throws -> String {
+        guard case let .string(text) = try await task.receive() else { throw RemoteFailure.invalidMessage }
+        return text
+    }
+
+    private func receiveFrame(from task: URLSessionWebSocketTask) async throws -> Frame {
+        let text = try await receiveText(from: task)
+        guard let prefix = text.first, prefix == "c" || prefix == "s" else { throw RemoteFailure.invalidMessage }
+        return try JSONDecoder().decode(Frame.self, from: Data(text.dropFirst().utf8))
+    }
+
+    private struct Frame: Decodable {
+        let type: String
+        let v: Int?
+        let mode: String?
+        let json: String?
+        let group: String?
+        let inputs: [String]?
+        let outputs: [String]?
+        let values: [Double]?
+        let outputValues: [Double]?
+        let i: Int?
+        let indices: [Int]?
+        let value: Double?
+
+        private enum Key: String, CodingKey {
+            case type, v, mode, json, group, inputs, outputs, values, outputValues, i, value
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Key.self)
+            type = try fields.decode(String.self, forKey: .type)
+            v = try fields.decodeIfPresent(Int.self, forKey: .v)
+            mode = try fields.decodeIfPresent(String.self, forKey: .mode)
+            json = try fields.decodeIfPresent(String.self, forKey: .json)
+            group = try fields.decodeIfPresent(String.self, forKey: .group)
+            inputs = try fields.decodeIfPresent([String].self, forKey: .inputs)
+            outputs = try fields.decodeIfPresent([String].self, forKey: .outputs)
+            values = try fields.decodeIfPresent([Double].self, forKey: .values)
+            outputValues = try fields.decodeIfPresent([Double].self, forKey: .outputValues)
+            i = type == "sync" ? try fields.decodeIfPresent(Int.self, forKey: .i) : nil
+            indices = type == "out" ? try fields.decodeIfPresent([Int].self, forKey: .i) : nil
+            value = try fields.decodeIfPresent(Double.self, forKey: .value)
+        }
+    }
+}

@@ -28,7 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface CustomButton : UIButton
 
 
-@property (nonatomic, assign) id<CustomButtonDelegate> delegate;
+@property (nonatomic, assign, nullable) id<CustomButtonDelegate> delegate;
 
 
 @property (nonatomic, strong) NSString *customButtonType;

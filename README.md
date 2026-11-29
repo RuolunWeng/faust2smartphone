@@ -74,6 +74,18 @@ In Xcode or Android Studio project, DspFaust is added, create your own interface
 ### 2) For Motion lib support Project
 `       faust2smartphone -iosmotion/-androidmotion toto.dsp`
 
+The iOS Motion template has an experimental native pairing option:
+
+```sh
+faust2smartphone -iosmotion -remoteonly toto.dsp
+```
+
+Open the generated Xcode project and run it. Select **Remote Only**, then
+**Scan QR**, or paste the host's HTTPS Faust Remote Relay pairing link.
+Select **Play on this iPhone or iPad** from the launch screen to run the
+bundled instrument. See [the Remote Only guide](REMOTE-RESEARCH.md) for
+host requirements and the supported SHCUI controls.
+
 In Xcode or Android Studio project, DspFaust and DspFaustMotion is added, create your own interface or use the default. 
 (Like this mode is specially designed for projet [Smart Hand Computer](https://www.lisilog.com/en/shc-2/), so the CueManager interface is ready to call by -cuemanager)
 

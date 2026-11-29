@@ -7,6 +7,7 @@
 //
 
 #import "AppDelegate.h"
+#import "SHCStandalone-Swift.h"
 
 @interface AppDelegate ()
 
@@ -16,7 +17,13 @@
 
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    // Override point for customization after application launch.
+    if ([[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHCRemoteOnlyEnabled"] isEqual:@YES]) {
+        UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        window.rootViewController = [SHCStandaloneLauncher makeRoot];
+        self.window = window;
+        [window makeKeyAndVisible];
+        [window release];
+    }
     return YES;
 }
 
