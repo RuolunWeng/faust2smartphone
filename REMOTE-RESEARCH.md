@@ -127,6 +127,11 @@ sample.
   produced peaks of 0.042 on the phone DSP and 0.0425 on the Web host. Pressing
   Home while holding released the host gate. A regular Android Motion build
   retained `MainActivity` as its launcher and the API 19 minimum.
+- In a shared Web room, entering Gain 0.70 on Huawei updated the iPhone
+  SE. Stepping Gain to 0.75 on the iPhone updated the Huawei display.
+  Huawei's Hold updated the iPhone button and host meter, while the
+  iPhone's local DSP stayed quiet. The iPhone host readout fell after
+  Huawei went to the background.
 - The Xcode 26.3 simulator test rejected a different oscillator
   revision with the same controls before starting audio. With the matching
   DSP, the simulator showed a local peak followed by zero on release. The
