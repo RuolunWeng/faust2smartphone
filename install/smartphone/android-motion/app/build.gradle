@@ -31,6 +31,7 @@ android {
             manifest.srcFile 'src/remoteOnly/AndroidManifest.xml'
             java.srcDir 'src/remoteOnly/java'
             res.srcDir 'src/remoteOnly/res'
+            assets.srcDir 'src/remoteOnly/assets'
         }
     }
     signingConfigs {

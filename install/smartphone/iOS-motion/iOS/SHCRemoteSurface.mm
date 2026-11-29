@@ -49,8 +49,12 @@
     CustomButton *control = self.controls[address];
     if ([control.customButtonType isEqualToString:@"nentry"]) {
         [control displayNentryValue:value unit:@""];
+    } else if ([control.customButtonType isEqualToString:@"button"]) {
+        control.alpha = value == 0 ? 1.0 : 0.78;
+        control.accessibilityValue = value == 0 ? @"0" : @"1";
     } else if (!control.userInteractionEnabled) {
         [control updateMeterRawValue:value minimum:minimum maximum:maximum];
+        control.accessibilityValue = [NSString stringWithFormat:@"%.4g", (double)value];
     }
 }
 - (void)clear {

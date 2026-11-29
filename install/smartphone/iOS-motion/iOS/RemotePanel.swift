@@ -201,8 +201,7 @@ private final class RemotePanel: UIViewController {
                     let event = try await client.nextEvent()
                     guard let self, self.relay === client else { return }
                     switch event {
-                    case let .parameter(path, value):
-                        if self.localRevision == nil { self.update(path, value: value) }
+                    case let .parameter(path, value): self.receiveParameter(path, value: value)
                     case let .meters(readings):
                         for (path, value) in readings { self.update(path, value: value) }
                     case .disconnected:
@@ -277,6 +276,7 @@ private final class RemotePanel: UIViewController {
         guard relay === client, !Task.isCancelled else { return }
         guard let inputs else { throw LocalInstrumentError.audio }
         install(snapshot, inputs: inputs.mapValues(\.doubleValue))
+        for (path, value) in snapshot.values { receiveParameter(path, value: value) }
         if let path = controls.values.first(where: \.isMeter)?.address {
             localMeter.isHidden = false
             localMeter.text = "Phone DSP level 0.000 · peak 0.000"
@@ -332,6 +332,13 @@ private final class RemotePanel: UIViewController {
         guard let control = controls[path] else { return }
         values[path] = value
         surface.showValue(value, minimum: control.minimum ?? 0, maximum: control.maximum ?? 1, address: path)
+    }
+
+    private func receiveParameter(_ path: String, value: Double) {
+        guard let control = controls[path], Float(value).isFinite else { return }
+        // Shared numeric settings follow the host. Remote gates never trigger phone audio.
+        if control.type == "nentry", values[path] != value { audio?.write(Float(value), address: path) }
+        update(path, value: value)
     }
 
     private func send(_ path: String, value: Double) {

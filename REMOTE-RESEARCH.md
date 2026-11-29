@@ -24,6 +24,9 @@ Check that `faust2smartphone -help` lists `-remoteonly` before exporting.
   controls are `button`, `nentry`, `hbargraph` and `vbargraph`. In a grouped
   room the page shows the assigned group's controls. Sound comes from the host
   when it has a DSP and audio output.
+- On Android, tap either side of an `nentry` such as **Gain** to step the
+  value. Tap the center to enter an exact number. The editor applies the
+  range and step from the Faust control.
 - Release a gate by lifting or cancelling the touch. Leaving the screen,
   tapping **Disconnect**, or moving the app to the background ends the Relay
   connection. The host releases held gates when the connection ends. Return
@@ -53,11 +56,12 @@ the Android resource overlay `app/src/debug/res/xml/remote_network_security.xml`
 with a `domain-config` for the exact host and a public root certificate in
 `app/src/debug/res/raw`. Keep the private CA key outside the app and repository.
 
-## iOS Local + Remote
+## Local + Remote
 
 Prepare one expanded DSP with a revision stamp in the Faust Remote lab, then
-publish and export the same prepared file. Run the normal opt-in command
-`faust2smartphone -iosmotion -remoteonly Prepared.dsp`. The launcher adds
+publish and export the same prepared file. Use the platform's opt-in command
+`faust2smartphone -iosmotion -remoteonly Prepared.dsp` or
+`faust2smartphone -androidmotion -remoteonly Prepared.dsp`. The launcher adds
 **Local + Remote** when that file contains a verified stamp. A prepared file
 changed after stamping must be prepared again.
 
@@ -66,21 +70,29 @@ checks the host revision, the embedded DSP revision and the full control
 layout before starting audio. A mismatch offers the original **Remote Only**
 path. The first implementation covers the same supported SHCUI page as Remote
 Only. A touch writes to the compiled phone DSP and to the host. The host meter
-appears in SHCUI. **Phone DSP level** shows a separate native audio signal
-reading. Incoming host parameter feedback does not write to the phone DSP.
-Leaving the session, backgrounding or an audio interruption stops phone audio.
+appears in SHCUI. **Phone DSP level** shows the native audio signal on that
+device. Clients in the same room see changes to their displayed buttons,
+numeric entries and meters. A host numeric update also updates the matching
+local setting without another Relay write. Remote button state updates the
+display. The phone plays its local gate from its own touch.
+Leaving or backgrounding ends the session and stops phone audio. On iOS an
+audio interruption also ends the session.
 
-This implementation covers iOS touch. Android Local + Remote, motion routing,
-OSC coexistence and inter-device timing are subsequent validation steps.
+Android Local + Remote currently accepts output-only DSPs. Its existing local
+play entry handles microphone instruments. Motion routing, OSC coexistence
+and inter-device timing are subsequent validation steps.
+
+The lab oscillator uses a 5 Hz-smoothed RMS meter so the display represents the
+held level across audio buffers. The audible signal follows the direct path.
+Regenerate the app and publish the newly stamped DSP together when updating the
+sample.
 
 ## Next implementation
 
 - Extend Local + Remote with a single source for each motion mapping. Forward
   each mapped parameter only for its authorized group.
-- The `-androidmotion` session uses a separate Activity with the existing
-  Android SHCUI drawing and geometry. Android Motion sensors and OSC remain
-  with the local instrument. Local + Remote will need a shared lifecycle and
-  instrument identity across the two modes.
+- Extend the Android session beyond the output-only DSPs used for the first
+  Local + Remote verification.
 
 ## Verification
 
@@ -110,13 +122,20 @@ OSC coexistence and inter-device timing are subsequent validation steps.
   `MainActivity` as its launcher and kept the Android API 19 minimum.
 - The Huawei test submitted the pairing link via ADB. Camera acceptance
   remains a separate device check.
+- The Android Local + Remote export on Huawei rejected a different DSP
+  revision with the same SHCUI. Its Gain editor accepted 0.60. One touch then
+  produced peaks of 0.042 on the phone DSP and 0.0425 on the Web host. Pressing
+  Home while holding released the host gate. A regular Android Motion build
+  retained `MainActivity` as its launcher and the API 19 minimum.
 - The Xcode 26.3 simulator test rejected a different oscillator
   revision with the same controls before starting audio. With the matching
   DSP, the simulator showed a local peak followed by zero on release. The
   signed iPhone SE test then recorded a native DSP peak of 0.05 from the same
-  gesture that drove a 0.05 peak in the Web host DSP. These readings come
-  from the two renderers. Speaker listening and onset timing are separate
-  checks.
+  gesture that drove a 0.05 peak in the Web host DSP with the original
+  sample. With the RMS sample, the updated iPhone SE measured 0.035. A Web
+  stability run on the 660 Hz variant returned 0.035294–0.035400 over 25
+  steady readings and dropped below 0.0001 after release. Speaker listening
+  and onset timing are separate checks.
 - For physical acceptance, scan a Web, Max or Server Relay QR from the opted-in
   app. Verify local play with Wi-Fi off, then check grouped input and host
   feedback with a second phone. Background the app during a gate hold and

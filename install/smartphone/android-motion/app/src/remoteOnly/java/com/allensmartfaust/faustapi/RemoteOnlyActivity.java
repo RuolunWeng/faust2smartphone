@@ -2,6 +2,7 @@ package com.allensmartfaust.faustapi;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -20,18 +21,40 @@ import com.google.zxing.*;
 import com.google.zxing.common.HybridBinarizer;
 import org.json.*;
 import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class RemoteOnlyActivity extends Activity {
+    static final String LOCAL_AUDIO = "localAudio";
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService audioQueue = Executors.newSingleThreadExecutor();
     private final Map<String, Widget> widgets = new HashMap<>();
     private final Map<String, Double> values = new HashMap<>();
+    private final Map<String, Double> pendingParameters = new HashMap<>();
     private FrameLayout controls;
     private TextView status;
+    private TextView localMeter;
+    private AlertDialog numberEditor;
     private EditText link;
     private RemoteOnlyRelay relay;
     private JSONArray inputs;
     private JSONArray outputs;
     private String page;
+    private boolean sessionReady;
+    private String localRevision;
+    private LocalRemoteInstrument instrument;
+    private String localMeterAddress;
+    private final Runnable meterTick = new Runnable() {
+        @Override public void run() {
+            LocalRemoteInstrument active = instrument;
+            if (active == null || localMeterAddress == null) return;
+            active.readMeter(localMeterAddress, reading -> {
+                if (instrument != active) return;
+                if (!reading.contentEquals(localMeter.getText())) localMeter.setText(reading);
+                main.postDelayed(this, 100);
+            });
+        }
+    };
     private final Runnable handshakeDeadline = () -> {
         disconnect();
         status.setText("Connection timed out. Check the host and Wi-Fi.");
@@ -51,6 +74,11 @@ public final class RemoteOnlyActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(24, 24, 24, 24);
         status = new TextView(this);
+        if (getIntent().getBooleanExtra(LOCAL_AUDIO, false)) {
+            localRevision = LocalRemoteInstrument.packagedRevision(this);
+        }
+        localMeter = new TextView(this);
+        localMeter.setVisibility(View.GONE);
         link = new EditText(this);
         link.setSingleLine(true);
         link.setSaveEnabled(false);
@@ -74,6 +102,7 @@ public final class RemoteOnlyActivity extends Activity {
         }));
         layout.addView(button("Scan QR", this::scan));
         layout.addView(button("Disconnect", this::disconnect));
+        layout.addView(localMeter);
         int height = Math.round(290 * getResources().getDisplayMetrics().density);
         layout.addView(controls, new LinearLayout.LayoutParams(-1, height));
         ScrollView scroll = new ScrollView(this);
@@ -129,21 +158,27 @@ public final class RemoteOnlyActivity extends Activity {
             case "welcome":
                 inputs = frame.getJSONArray("inputs");
                 outputs = frame.getJSONArray("outputs");
+                if (instrument != null || sessionReady) throw new JSONException("Duplicate welcome");
                 String group = frame.isNull("group") ? "" : frame.getString("group");
                 JSONArray snapshot = frame.getJSONArray("values");
-                if (inputs.length() != snapshot.length()) throw new JSONException("Bad snapshot");
+                JSONArray meters = frame.getJSONArray("outputValues");
+                if (inputs.length() != snapshot.length() || outputs.length() != meters.length())
+                    throw new JSONException("Bad snapshot");
                 Set<String> writable = addresses(inputs);
                 Set<String> readable = addresses(outputs);
                 if (!Collections.disjoint(writable, readable)) throw new JSONException("Overlapping addresses");
-                JSONArray ui = new JSONObject(frame.getString("json")).getJSONArray("ui");
-                collect(ui, group, "", 0, new int[]{0}, writable, readable);
-                for (int i = 0; i < inputs.length(); i++) show(inputs.getString(i), snapshot.getDouble(i));
-                updateMeters(frame.getJSONArray("outputValues"), null);
-                main.removeCallbacks(handshakeDeadline);
-                status.setText(group.isEmpty() ? "Remote Only · connected" : "Remote Only · " + group);
+                JSONObject description = new JSONObject(frame.getString("json"));
+                if (localRevision == null) {
+                    Map<String, Double> values = new HashMap<>();
+                    for (int i = 0; i < inputs.length(); i++) values.put(inputs.getString(i), snapshot.getDouble(i));
+                    showSession(description, group, writable, readable, values, meters);
+                } else {
+                    startLocal(description, group, writable, readable, snapshot, meters);
+                }
                 break;
             case "sync":
-                if (inputs != null) show(inputs.getString(frame.getInt("i")), frame.getDouble("value"));
+                if (inputs != null)
+                    receiveParameter(inputs.getString(frame.getInt("i")), frame.getDouble("value"));
                 break;
             case "out":
                 updateMeters(frame.getJSONArray("values"), frame.optJSONArray("i"));
@@ -151,6 +186,62 @@ public final class RemoteOnlyActivity extends Activity {
             default:
                 break;
         }
+    }
+
+    private void startLocal(JSONObject description, String group, Set<String> writable,
+                            Set<String> readable, JSONArray snapshot, JSONArray meters) throws JSONException {
+        if (!localRevision.equals(LocalRemoteInstrument.revision(description))) {
+            failSession(LocalRemoteInstrument.MISMATCH);
+            return;
+        }
+        if (description.getInt("inputs") != 0) {
+            failSession("Local + Remote currently supports instruments without audio inputs.");
+            return;
+        }
+        LocalRemoteInstrument pending = new LocalRemoteInstrument(audioQueue, main);
+        instrument = pending;
+        pending.start(localRevision, description, writable, readable, new LocalRemoteInstrument.Listener() {
+            @Override public void started(Map<String, Double> values) {
+                if (instrument != pending) return;
+                try {
+                    showSession(description, group, writable, readable, values, meters);
+                    for (int i = 0; i < inputs.length(); i++)
+                        receiveParameter(inputs.getString(i), snapshot.getDouble(i));
+                    pendingParameters.forEach(RemoteOnlyActivity.this::receiveParameter);
+                    pendingParameters.clear();
+                    for (Map.Entry<String, Widget> entry : widgets.entrySet()) {
+                        if (entry.getValue().type.endsWith("bargraph")) {
+                            localMeterAddress = entry.getKey();
+                            localMeter.setVisibility(View.VISIBLE);
+                            main.post(meterTick);
+                            break;
+                        }
+                    }
+                } catch (JSONException failure) {
+                    failSession("Incompatible Relay description.");
+                }
+            }
+
+            @Override public void failed(String message) {
+                if (instrument == pending) failSession(message);
+            }
+        });
+    }
+
+    private void showSession(JSONObject description, String group, Set<String> writable, Set<String> readable,
+                             Map<String, Double> snapshot, JSONArray meters) throws JSONException {
+        collect(description.getJSONArray("ui"), group, "", 0, new int[]{0}, writable, readable);
+        for (Map.Entry<String, Double> value : snapshot.entrySet()) show(value.getKey(), value.getValue());
+        updateMeters(meters, null);
+        sessionReady = true;
+        main.removeCallbacks(handshakeDeadline);
+        String mode = localRevision == null ? "Remote Only" : "Local + Remote";
+        status.setText(mode + " · " + (group.isEmpty() ? "connected" : group));
+    }
+
+    private void failSession(String message) {
+        disconnect();
+        status.setText(message);
     }
 
     private void updateMeters(JSONArray readings, JSONArray indices) throws JSONException {
@@ -232,20 +323,65 @@ public final class RemoteOnlyActivity extends Activity {
         if (widget == null || !Float.isFinite((float)value)) return;
         values.put(path, value);
         if (widget.policy != null) widget.view.displayNumber((float)value);
+        else if ("button".equals(widget.type)) {
+            widget.view.setAlpha(value == 0 ? 1f : .78f);
+            widget.view.setSelected(value != 0);
+        }
         else if (widget.type.endsWith("bargraph")) {
             float min = widget.minimum, max = widget.maximum;
             float normalized = max > min ? (float)((value - min) / (max - min)) : 0;
             widget.view.updateStyledMeter((float)value, min, max);
             if ("hbargraph".equals(widget.type)) widget.view.updateVumeterXButton(normalized);
             else widget.view.updateVumeterYButton(normalized);
-            widget.view.setContentDescription(widget.label + " · " + String.format(Locale.ROOT, "%.2f", value));
         }
     }
 
     private void write(String path, double value) {
-        if (relay == null) return;
+        if (relay == null || !Float.isFinite((float)value)) return;
+        if (instrument != null) instrument.write(path, (float)value);
         relay.set(path, value);
         show(path, value);
+    }
+
+    private void receiveParameter(String path, double value) {
+        if (!Float.isFinite((float)value)) return;
+        Widget widget = widgets.get(path);
+        if (widget == null) {
+            if (instrument != null && !sessionReady) pendingParameters.put(path, value);
+            return;
+        }
+        // Shared numeric settings follow the host. Remote gates never trigger phone audio.
+        if (widget.policy != null && instrument != null && !Objects.equals(values.get(path), value))
+            instrument.write(path, (float)value);
+        show(path, value);
+    }
+
+    private void editNumber(Widget widget, String address, double current) {
+        if (numberEditor != null) return;
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setText(Double.toString(current));
+        field.setSelectAllOnFocus(true);
+        field.setContentDescription(widget.label);
+        AlertDialog editor = new AlertDialog.Builder(this).setTitle(widget.label).setView(field)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, null).create();
+        numberEditor = editor;
+        editor.setOnDismissListener(ignored -> { if (numberEditor == editor) numberEditor = null; });
+        editor.show();
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(ignored -> {
+            if (relay == null || widgets.get(address) != widget) {
+                editor.dismiss();
+                return;
+            }
+            try {
+                write(address, widget.policy.edit(field.getText().toString()));
+                editor.dismiss();
+            } catch (IllegalArgumentException invalid) {
+                field.setError(invalid.getMessage());
+            }
+        });
     }
 
     private final class Widget {
@@ -283,7 +419,22 @@ public final class RemoteOnlyActivity extends Activity {
                 return;
             }
             view.setClickable(true);
+            if (policy != null) {
+                view.setNumberAction(direction -> changeNumber(address, direction));
+                view.setOnClickListener(ignored -> changeNumber(address, 0));
+            }
             view.setOnTouchListener((View.OnTouchListener) (unused, event) -> touch(address, event));
+        }
+
+        private void changeNumber(String address, int direction) {
+            Double current = values.get(address);
+            if (current == null) return;
+            if (direction == 0) {
+                editNumber(this, address, current);
+                return;
+            }
+            try { write(address, policy.increment(current, direction)); }
+            catch (IllegalArgumentException ignored) { /* An unusable current value cannot be stepped. */ }
         }
 
         private boolean touch(String address, MotionEvent event) {
@@ -292,11 +443,7 @@ public final class RemoteOnlyActivity extends Activity {
                 if (action == MotionEvent.ACTION_DOWN) {
                     int direction = event.getX() < view.getWidth() * .25 ? -1 :
                             event.getX() > view.getWidth() * .75 ? 1 : 0;
-                    Double current = values.get(address);
-                    if (direction != 0 && current != null) {
-                        try { write(address, policy.increment(current, direction)); }
-                        catch (IllegalArgumentException ignored) { /* Host value no longer fits the numeric control. */ }
-                    }
+                    changeNumber(address, direction);
                 }
                 return true;
             }
@@ -376,20 +523,34 @@ public final class RemoteOnlyActivity extends Activity {
     private void disconnect() {
         main.removeCallbacks(heartbeat);
         main.removeCallbacks(handshakeDeadline);
+        main.removeCallbacks(meterTick);
+        if (numberEditor != null) numberEditor.dismiss();
         RemoteOnlyRelay old = relay;
         for (Map.Entry<String, Widget> control : widgets.entrySet()) control.getValue().release(control.getKey());
         relay = null;
         if (old != null) old.close();
+        if (instrument != null) instrument.close();
+        instrument = null;
+        localMeterAddress = null;
+        localMeter.setText("");
+        localMeter.setVisibility(View.GONE);
         page = null;
+        sessionReady = false;
         inputs = outputs = null;
         widgets.clear();
         values.clear();
+        pendingParameters.clear();
         controls.removeAllViews();
-        status.setText("Remote Only · no local audio");
+        status.setText(localRevision == null ? "Remote Only · no local audio" : "Local + Remote · pair a matching instrument");
     }
 
     @Override protected void onStop() {
         disconnect();
         super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        audioQueue.shutdown();
+        super.onDestroy();
     }
 }
