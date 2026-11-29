@@ -48,7 +48,7 @@ echoHelp ()
 	echo "===================================="
 	echo "Option: -ios for Xcode simple project"
 	echo "Option: -iosmotion for Xcode project for SHC"
-	echo "Option: -remoteonly adds the native Remote Only launcher to -iosmotion"
+	echo "Option: -remoteonly adds the native Remote Only launcher to -iosmotion or -androidmotion"
 	echo "Option: -iosplugin for Xcode project with faust plugin"
 	echo "Option: -android for Android Studio simple project"
 	echo "Option: -androidmotion for Android Studio project for SHC"
@@ -165,14 +165,17 @@ APPNAME="${APPNAME%.dsp}"
 BUILDDIR="faustSmartphone-$APPNAME"
 
 if [ "$REMOTEONLY" -eq 1 ]; then
-	if [ "$IOSMOTION" -ne 1 ] || [ "$((ANDROID + IOS + ANDROIDMOTION + IOSPLUGIN + ANDROIDPLUGIN))" -ne 0 ]; then
-		echo "-remoteonly requires -iosmotion as the only platform." >&2
+	if [ "$((IOSMOTION + ANDROIDMOTION))" -ne 1 ] || [ "$((ANDROID + IOS + IOSPLUGIN + ANDROIDPLUGIN))" -ne 0 ]; then
+		echo "-remoteonly requires either -iosmotion or -androidmotion as the only platform." >&2
 		exit 1
 	fi
-	if [ "$REUSE" -eq 1 ] && [ -d "$BUILDDIR" ] &&
-		[ "$(/usr/libexec/PlistBuddy -c 'Print :SHCRemoteOnlyEnabled' "$BUILDDIR/iOS/Info.plist" 2>/dev/null)" != "true" ]; then
-		echo "-remoteonly requires a fresh export or an existing Remote Only export when using -reuse." >&2
-		exit 1
+	if [ "$REUSE" -eq 1 ] && [ -d "$BUILDDIR" ]; then
+		if { [ "$IOSMOTION" -eq 1 ] &&
+			[ "$(/usr/libexec/PlistBuddy -c 'Print :SHCRemoteOnlyEnabled' "$BUILDDIR/iOS/Info.plist" 2>/dev/null)" != "true" ]; } ||
+		   { [ "$ANDROIDMOTION" -eq 1 ] && [ ! -f "$BUILDDIR/app/remote-only.enabled" ]; }; then
+			echo "-remoteonly requires a fresh export or an existing Remote Only export when using -reuse." >&2
+			exit 1
+		fi
 	fi
 fi
 
@@ -273,6 +276,17 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 		elif [ $ANDROIDMOTION -eq 1 ]; then
 			echo "Creating a new Android project for smartSOLO in $BUILDDIR" > $LOG
 			cp -r $FAUSTLIB/smartphone/android-motion/* "$BUILDDIR"
+			if [ "$REMOTEONLY" -eq 1 ]; then
+				remote_src="$BUILDDIR/app/src/remoteOnly"
+				[ -f "$remote_src/AndroidManifest.xml" ] || {
+					echo "The installed Android Motion template lacks the Remote Only source set." >&2
+					exit 1
+				}
+				SHC_REMOTE_PACKAGE="com.$APPNAME" find "$remote_src" -type f \
+					\( -name '*.java' -o -name AndroidManifest.xml \) -exec \
+					perl -pi -e 's/\Qcom.allensmartfaust.faustapi\E/$ENV{SHC_REMOTE_PACKAGE}/g' {} +
+				touch "$BUILDDIR/app/remote-only.enabled"
+			fi
 			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
 			if [ $CUEMANAGER -eq 1 ]; then
 			cp -r $FAUSTLIB/smartphone/cueAndroid/* "$CURRENTFOLDER"

@@ -74,15 +74,16 @@ In Xcode or Android Studio project, DspFaust is added, create your own interface
 ### 2) For Motion lib support Project
 `       faust2smartphone -iosmotion/-androidmotion toto.dsp`
 
-The iOS Motion template has an experimental native pairing option:
+The Motion templates have an experimental native pairing option:
 
 ```sh
 faust2smartphone -iosmotion -remoteonly toto.dsp
+faust2smartphone -androidmotion -remoteonly toto.dsp
 ```
 
-Open the generated Xcode project and run it. Select **Remote Only**, then
+Open the generated Xcode or Android Studio project and run it. Select **Remote Only**, then
 **Scan QR**, or paste the host's HTTPS Faust Remote Relay pairing link.
-Select **Play on this iPhone or iPad** from the launch screen to run the
+Choose local play from the launch screen to run the
 bundled instrument. See [the Remote Only guide](REMOTE-RESEARCH.md) for
 host requirements and the supported SHCUI controls.
 

@@ -1,5 +1,6 @@
 def OSCCTRL=false
 def SOUNDFILE=false
+def remoteOnly = file('remote-only.enabled').isFile()
 
 apply plugin: 'com.android.application'
 
@@ -12,7 +13,7 @@ android {
     buildToolsVersion '28.0.3'
     defaultConfig {
         applicationId "com.allensmartfaust.faustapi"
-        minSdkVersion 19
+        minSdkVersion(remoteOnly ? 24 : 19)
         targetSdkVersion 28
         versionCode 2
         versionName "1.1"
@@ -23,6 +24,13 @@ android {
                 arguments "-DANDROID_ARM_NEON=TRUE",'-DANDROID_STL=c++_shared'
                 abiFilters  'armeabi-v7a', 'arm64-v8a'
             }
+        }
+    }
+    if (remoteOnly) {
+        sourceSets.main {
+            manifest.srcFile 'src/remoteOnly/AndroidManifest.xml'
+            java.srcDir 'src/remoteOnly/java'
+            res.srcDir 'src/remoteOnly/res'
         }
     }
     signingConfigs {
@@ -85,6 +93,10 @@ android {
 }
 
 dependencies {
+    if (remoteOnly) {
+        implementation 'com.squareup.okhttp3:okhttp:3.14.9'
+        implementation 'com.google.zxing:core:3.5.3'
+    }
     implementation 'androidx.appcompat:appcompat:1.3.0'
 
     implementation 'org.jetbrains:annotations-java5:15.0'

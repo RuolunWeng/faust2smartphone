@@ -1,10 +1,13 @@
 # Faust Remote in standalone Motion apps
 
 Export from this development branch with `faust2smartphone -iosmotion
+-remoteonly instrument.dsp` or `faust2smartphone -androidmotion
 -remoteonly instrument.dsp`. The generated app opens a launcher with
 **Play on this iPhone or iPad** and **Remote Only**. Local play opens the
-instrument's existing storyboard, audio, OSC and Core Motion. A regular
-`-iosmotion` export launches the instrument directly. For an existing project,
+instrument's existing iOS storyboard or Android MainActivity. The Android launcher
+labels that choice **Play on this device**. A regular Motion export launches the
+instrument directly. The Android Remote Only export requires Android 7.0 or later.
+For an existing project,
 `-reuse` preserves its launch mode. Adding Remote Only requires a fresh export
 in a separate output directory if you want to keep your existing project.
 Check that `faust2smartphone -help` lists `-remoteonly` before exporting.
@@ -45,6 +48,11 @@ app's `iOS/Info.plist` and build with the **Debug** configuration:
 The scoped CA is evaluated only against that host and port. iOS still checks
 the chain, address and dates. Release builds use system trust.
 
+Android uses its system trust store by default. A local Debug build can use
+the Android resource overlay `app/src/debug/res/xml/remote_network_security.xml`
+with a `domain-config` for the exact host and a public root certificate in
+`app/src/debug/res/raw`. Keep the private CA key outside the app and repository.
+
 ## Next implementation
 
 - Add Local + Remote after the Remote Only device acceptance. Use the existing standalone DSP
@@ -52,10 +60,10 @@ the chain, address and dates. Release builds use system trust.
   controls to the host. Keep incoming meter and parameter feedback from
   generating another outgoing write. Use the existing motion mapping once
   and forward its mapped parameter only for the assigned group.
-- Port the session and SHCUI adapter to `-androidmotion` next. The template's
-  `MainActivity` already manages sensors and its local DSP lifecycle.
-  Validate the separate Remote Only screen and its teardown on an actual phone
-  before adding Local + Remote.
+- The `-androidmotion` session uses a separate Activity with the existing
+  Android SHCUI drawing and geometry. Android Motion sensors and OSC remain
+  with the local instrument. Local + Remote will need a shared lifecycle and
+  instrument identity across the two modes.
 
 ## Verification
 
@@ -77,6 +85,14 @@ the chain, address and dates. Release builds use system trust.
   Right-group button, numeric control and meter and cleared the session after
   backgrounding. The Relay host recorded one gain step and a complete gate
   press and release for Right.
+- On the Huawei Android 10 device, the generated `StandaloneRelayAndroid`
+  Debug APK joined the 9445 Relay, rendered native SHCUI, wrote Gain and
+  displayed a rising meter while the gate was held. Pressing Home during the
+  hold cleared the gate at the host. **Play on this device** opened the
+  existing `MainActivity`. A regular Android Motion export built with
+  `MainActivity` as its launcher and kept the Android API 19 minimum.
+- The Huawei test submitted the pairing link via ADB. Camera acceptance
+  remains a separate device check.
 - For physical acceptance, scan a Web, Max or Server Relay QR from the opted-in
   app. Verify local play with Wi-Fi off, then check grouped input and host
   feedback with a second phone. Background the app during a gate hold and
