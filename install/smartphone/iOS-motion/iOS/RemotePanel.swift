@@ -18,6 +18,12 @@ final class StandaloneLauncher: UIViewController {
         remote.setTitle("Remote Only", for: .normal)
         remote.addTarget(self, action: #selector(openRemote), for: .touchUpInside)
         let choices = UIStackView(arrangedSubviews: [local, remote])
+        if Bundle.main.object(forInfoDictionaryKey: "SHCInstrumentRevision") is String {
+            let both = UIButton(type: .system)
+            both.setTitle("Local + Remote", for: .normal)
+            both.addTarget(self, action: #selector(openLocalRemote), for: .touchUpInside)
+            choices.addArrangedSubview(both)
+        }
         choices.axis = .vertical
         choices.spacing = 20
         choices.alignment = .center
@@ -39,9 +45,21 @@ final class StandaloneLauncher: UIViewController {
     @objc private func openRemote() {
         navigationController?.pushViewController(RemotePanel(), animated: true)
     }
+
+    @objc private func openLocalRemote() {
+        guard let revision = Bundle.main.object(forInfoDictionaryKey: "SHCInstrumentRevision") as? String
+        else { return }
+        navigationController?.pushViewController(RemotePanel(localRevision: revision), animated: true)
+    }
 }
 
 private final class RemotePanel: UIViewController {
+    private let localRevision: String?
+    private let localMeter = UILabel()
+    private var audio: SHCLocalInstrument?
+    private var meterTimer: Timer?
+    private var localPeak: Float = 0
+    private var localPeakTime: TimeInterval = 0
     private let status = UILabel()
     private let address = UITextField()
     private let surface = SHCRemoteSurface(frame: .zero)
@@ -51,14 +69,29 @@ private final class RemotePanel: UIViewController {
     private var controls: [String: RemoteControl] = [:]
     private var values: [String: Double] = [:]
 
+    init(localRevision: String? = nil) {
+        self.localRevision = localRevision
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var mode: String { localRevision == nil ? "Remote Only" : "Local + Remote" }
+    private var idleStatus: String {
+        localRevision == nil ? "Remote Only • no local audio" : "Local + Remote • pair a matching instrument"
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Remote Only"
+        title = mode
         view.backgroundColor = .systemBackground
         NotificationCenter.default.addObserver(
             self, selector: #selector(didEnterBackground(_:)), name: UIApplication.didEnterBackgroundNotification, object: nil
         )
-        status.text = "Remote Only • no local audio"
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(audioInterrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil
+        )
+        status.text = idleStatus
         status.numberOfLines = 0
         address.borderStyle = .roundedRect
         address.placeholder = "Paste a pairing link"
@@ -74,7 +107,9 @@ private final class RemotePanel: UIViewController {
             button("Disconnect", action: #selector(disconnect))
         ])
         actions.distribution = .fillEqually
-        let stack = UIStackView(arrangedSubviews: [status, address, actions, surface])
+        localMeter.isHidden = true
+        localMeter.accessibilityIdentifier = "localDSPMeter"
+        let stack = UIStackView(arrangedSubviews: [status, address, actions, localMeter, surface])
         stack.axis = .vertical
         stack.spacing = 12
         view.addSubview(stack)
@@ -101,6 +136,15 @@ private final class RemotePanel: UIViewController {
 
     @objc private func didEnterBackground(_ notification: Notification) {
         endSession(whileBackgrounding: true)
+    }
+
+    @objc private func audioInterrupted(_ notification: Notification) {
+        guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
+                AVAudioSession.InterruptionType.began.rawValue else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.audio != nil else { return }
+            self.disconnect()
+        }
     }
 
     private func button(_ title: String, action: Selector) -> UIButton {
@@ -152,12 +196,13 @@ private final class RemotePanel: UIViewController {
             do {
                 let snapshot = try await client.connect(pairing)
                 guard self?.relay === client else { return }
-                self?.install(snapshot)
+                try await self?.activate(snapshot, on: client)
                 while !Task.isCancelled {
                     let event = try await client.nextEvent()
                     guard let self, self.relay === client else { return }
                     switch event {
-                    case let .parameter(path, value): self.update(path, value: value)
+                    case let .parameter(path, value):
+                        if self.localRevision == nil { self.update(path, value: value) }
                     case let .meters(readings):
                         for (path, value) in readings { self.update(path, value: value) }
                     case .disconnected:
@@ -169,7 +214,7 @@ private final class RemotePanel: UIViewController {
             } catch {
                 if let self, self.relay === client {
                     self.disconnect()
-                    self.status.text = self.connectionMessage(error)
+                    self.status.text = (error as? LocalInstrumentError)?.message ?? self.connectionMessage(error)
                 }
             }
         }
@@ -200,8 +245,57 @@ private final class RemotePanel: UIViewController {
         }
     }
 
-    private func install(_ snapshot: RemoteSnapshot) {
-        status.text = snapshot.group.map { "Remote Only • " + $0 } ?? "Remote Only • connected"
+    private enum LocalInstrumentError: Error {
+        case revision, audio
+        var message: String {
+            switch self {
+            case .revision: return "Instrument revision differs. Republish the matching DSP or choose Remote Only."
+            case .audio: return "Could not start local audio."
+            }
+        }
+    }
+
+    private func activate(_ snapshot: RemoteSnapshot, on client: RemoteRelay) async throws {
+        guard let localRevision else {
+            install(snapshot, inputs: snapshot.values)
+            return
+        }
+        guard snapshot.descriptor.revision == localRevision else { throw LocalInstrumentError.revision }
+        let engine = SHCLocalInstrument()
+        audio = engine
+        let (description, metadata): (String?, String?) = await withCheckedContinuation { continuation in
+            engine.prepare { continuation.resume(returning: ($0, $1)) }
+        }
+        guard relay === client, !Task.isCancelled else { return }
+        guard let description, let metadata,
+              let local = try? RemoteDescriptor(json: description) else { throw LocalInstrumentError.audio }
+        guard RemoteDescriptor.instrumentRevision(metadata: metadata) == localRevision,
+              local.matchesControls(snapshot.descriptor) else { throw LocalInstrumentError.revision }
+        let inputs: [String: NSNumber]? = await withCheckedContinuation { continuation in
+            engine.start(inputs: Array(snapshot.values.keys)) { continuation.resume(returning: $0) }
+        }
+        guard relay === client, !Task.isCancelled else { return }
+        guard let inputs else { throw LocalInstrumentError.audio }
+        install(snapshot, inputs: inputs.mapValues(\.doubleValue))
+        if let path = controls.values.first(where: \.isMeter)?.address {
+            localMeter.isHidden = false
+            localMeter.text = "Phone DSP level 0.000 · peak 0.000"
+            meterTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self, weak engine] _ in
+                engine?.readMeter(path) { [weak self, weak engine] level in
+                    guard let self, let engine, self.audio === engine, level.isFinite else { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if level >= self.localPeak || now - self.localPeakTime > 2 {
+                        self.localPeak = level
+                        self.localPeakTime = now
+                    }
+                    self.localMeter.text = String(format: "Phone DSP level %.3f · peak %.3f", level, self.localPeak)
+                }
+            }
+        }
+    }
+
+    private func install(_ snapshot: RemoteSnapshot, inputs: [String: Double]) {
+        status.text = snapshot.group.map { mode + " • " + $0 } ?? mode + " • connected"
         // The first Remote Only export renders one page of native SHCUI controls.
         var page: String?
         for control in snapshot.descriptor.controls where snapshot.group == nil || control.group == snapshot.group {
@@ -228,7 +322,7 @@ private final class RemotePanel: UIViewController {
             surface.addControl(type: control.type, label: control.label, address: control.address,
                                layout: bounds, color: color)
         }
-        for (path, value) in snapshot.values.merging(snapshot.meters, uniquingKeysWith: { first, _ in first }) {
+        for (path, value) in inputs.merging(snapshot.meters, uniquingKeysWith: { first, _ in first }) {
             update(path, value: value)
         }
         if controls.isEmpty { status.text = "Connected • no supported SHCUI controls" }
@@ -241,7 +335,8 @@ private final class RemotePanel: UIViewController {
     }
 
     private func send(_ path: String, value: Double) {
-        guard let relay else { return }
+        guard let relay, let control = controls[path], !control.isMeter, Float(value).isFinite else { return }
+        audio?.write(Float(value), address: path)
         update(path, value: value)
         let previous = lastWrite
         lastWrite = Task { [weak self] in
@@ -263,6 +358,13 @@ private final class RemotePanel: UIViewController {
         receiveTask = nil
         lastWrite?.cancel()
         lastWrite = nil
+        meterTimer?.invalidate()
+        meterTimer = nil
+        localPeak = 0
+        localPeakTime = 0
+        localMeter.isHidden = true
+        audio?.stop()
+        audio = nil
         if let old {
             let app = UIApplication.shared
             let allowance = whileBackgrounding
@@ -276,7 +378,7 @@ private final class RemotePanel: UIViewController {
         controls.removeAll()
         values.removeAll()
         surface.clear()
-        status.text = "Remote Only • no local audio"
+        status.text = idleStatus
     }
 }
 

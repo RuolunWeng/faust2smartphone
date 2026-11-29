@@ -163,6 +163,19 @@ CURRENTFOLDER=$(dirname "$p")
 APPNAME=$(basename "$FILE")
 APPNAME="${APPNAME%.dsp}"
 BUILDDIR="faustSmartphone-$APPNAME"
+SHC_REVISION=""
+if [ "$IOSMOTION" -eq 1 ] &&
+	{ [ "$REMOTEONLY" -eq 1 ] || { [ "$REUSE" -eq 1 ] &&
+		[ "$(/usr/libexec/PlistBuddy -c 'Print :SHCRemoteOnlyEnabled' "$BUILDDIR/iOS/Info.plist" 2>/dev/null)" = "true" ]; }; }; then
+	SHC_REVISION=$(sed -n '1s/^declare shc_revision "sha256:\([0-9a-f]*\)";$/\1/p' "$FILE")
+	if [ -n "$SHC_REVISION" ]; then
+		actual_revision=$(tail -n +2 "$FILE" | shasum -a 256 | awk '{print $1}')
+		if [ "$actual_revision" != "$SHC_REVISION" ]; then
+			echo "The prepared DSP changed. Prepare a new Local + Remote revision." >&2
+			exit 1
+		fi
+	fi
+fi
 
 if [ "$REMOTEONLY" -eq 1 ]; then
 	if [ "$((IOSMOTION + ANDROIDMOTION))" -ne 1 ] || [ "$((ANDROID + IOS + IOSPLUGIN + ANDROIDPLUGIN))" -ne 0 ]; then
@@ -710,6 +723,18 @@ PYEOF
 			echo "  [soundfile] Copied to Android assets: $SFNAME" > $LOG
 		done
 
+	fi
+fi
+
+if [ "$IOSMOTION" -eq 1 ]; then
+	plist="$APPFOLDER/Info.plist"
+	if [ "$(/usr/libexec/PlistBuddy -c 'Print :SHCRemoteOnlyEnabled' "$plist" 2>/dev/null)" = "true" ]; then
+		if /usr/libexec/PlistBuddy -c 'Print :SHCInstrumentRevision' "$plist" >/dev/null 2>&1; then
+			/usr/libexec/PlistBuddy -c 'Delete :SHCInstrumentRevision' "$plist"
+		fi
+		if [ -n "$SHC_REVISION" ]; then
+			/usr/libexec/PlistBuddy -c "Add :SHCInstrumentRevision string sha256:$SHC_REVISION" "$plist"
+		fi
 	fi
 fi
 

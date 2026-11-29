@@ -11,3 +11,16 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)clear;
 @end
 NS_ASSUME_NONNULL_END
+
+NS_ASSUME_NONNULL_BEGIN
+@interface SHCLocalInstrument : NSObject
+- (void)prepareWithCompletion:(void (^)(NSString * _Nullable, NSString * _Nullable))completion
+    NS_SWIFT_NAME(prepare(_:));
+- (void)startWithInputs:(NSArray<NSString *> *)inputs completion:(void (^)(NSDictionary<NSString *, NSNumber *> * _Nullable))completion
+    NS_SWIFT_NAME(start(inputs:completion:));
+- (void)writeValue:(float)value address:(NSString *)address NS_SWIFT_NAME(write(_:address:));
+- (void)readMeter:(NSString *)address completion:(void (^)(float))completion
+    NS_SWIFT_NAME(readMeter(_:completion:));
+- (void)stop;
+@end
+NS_ASSUME_NONNULL_END

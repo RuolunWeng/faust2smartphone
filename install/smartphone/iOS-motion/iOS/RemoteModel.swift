@@ -56,10 +56,12 @@ public struct RemoteControl: Sendable, Identifiable {
 
 public struct RemoteDescriptor: Sendable {
     public let controls: [RemoteControl]
+    public let revision: String?
 
     public init(json: String) throws {
         guard json.utf8.count <= 1024 * 1024 else { throw RemoteFailure.invalidMessage }
         let tree = try JSONDecoder().decode(Tree.self, from: Data(json.utf8))
+        revision = tree.meta?.compactMap { $0["shc_revision"] }.first
         var result: [RemoteControl] = []
         var addresses = Set<String>()
         var itemCount = 0
@@ -86,7 +88,31 @@ public struct RemoteDescriptor: Sendable {
         controls = result
     }
 
-    private struct Tree: Decodable { let ui: [Node] }
+    static func instrumentRevision(metadata: String) -> String? {
+        struct Metadata: Decodable { let meta: [[String: String]]? }
+        let object = try? JSONDecoder().decode(Metadata.self, from: Data(metadata.utf8))
+        return object?.meta?.compactMap { $0["shc_revision"] }.first
+    }
+
+    func matchesControls(_ other: RemoteDescriptor) -> Bool {
+        guard controls.count == other.controls.count else { return false }
+        let local = Dictionary(uniqueKeysWithValues: controls.map { ($0.address, $0) })
+        func matches(_ a: Double?, _ b: Double?) -> Bool {
+            if let a, let b { return abs(a - b) <= 0.000001 }
+            return a == nil && b == nil
+        }
+        return other.controls.allSatisfy { item in
+            guard let expected = local[item.address] else { return false }
+            return item.type == expected.type && item.group == expected.group &&
+                matches(item.minimum, expected.minimum) && matches(item.maximum, expected.maximum) &&
+                matches(item.step, expected.step)
+        }
+    }
+
+    private struct Tree: Decodable {
+        let ui: [Node]
+        let meta: [[String: String]]?
+    }
     private struct Node: Decodable {
         let type: String
         let label: String?

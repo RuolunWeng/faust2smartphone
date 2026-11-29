@@ -77,3 +77,87 @@
 - (void)buttonTappedCounter:(NSString *)path tag:(NSInteger)tag {}
 - (void)buttonCounterReset:(NSString *)path tag:(NSInteger)tag {}
 @end
+
+#import <AVFoundation/AVFoundation.h>
+#include "DspFaustMotion.h"
+#include "DspFaust.h"
+#include <memory>
+
+@implementation SHCLocalInstrument {
+    std::unique_ptr<DspFaustMotion> _motion;
+    std::unique_ptr<DspFaust> _dsp;
+    BOOL _running;
+    BOOL _activeSession;
+}
+
+static dispatch_queue_t SHCLocalAudioQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("org.faust.motion.local-remote", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+- (void)prepareWithCompletion:(void (^)(NSString * _Nullable, NSString * _Nullable))completion {
+    dispatch_async(SHCLocalAudioQueue(), ^{
+        AVAudioSession *session = AVAudioSession.sharedInstance;
+        NSError *error = nil;
+        NSString *description = nil;
+        NSString *metadata = nil;
+        if ([session setCategory:AVAudioSessionCategoryPlayback error:&error] &&
+            [session setActive:YES error:&error]) {
+            self->_activeSession = YES;
+            int rate = session.sampleRate > 0 ? (int)session.sampleRate : 48000;
+            int frames = 256;
+            self->_motion.reset(new DspFaustMotion(rate / frames, 1));
+            self->_dsp.reset(new DspFaust(self->_motion.get(), rate, frames));
+            const char *json = self->_dsp->getJSONUI();
+            if (json) description = [NSString stringWithUTF8String:json];
+            const char *meta = self->_dsp->getJSONMeta();
+            if (meta) metadata = [NSString stringWithUTF8String:meta];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(description, metadata); });
+    });
+}
+
+- (void)startWithInputs:(NSArray<NSString *> *)inputs completion:(void (^)(NSDictionary<NSString *, NSNumber *> * _Nullable))completion {
+    dispatch_async(SHCLocalAudioQueue(), ^{
+        NSMutableDictionary *values = nil;
+        if (self->_dsp && (self->_running = self->_dsp->start())) {
+            values = [NSMutableDictionary dictionaryWithCapacity:inputs.count];
+            for (NSString *address in inputs) {
+                values[address] = @(self->_dsp->getParamValue(address.UTF8String));
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(values); });
+    });
+}
+
+- (void)writeValue:(float)value address:(NSString *)address {
+    dispatch_async(SHCLocalAudioQueue(), ^{
+        if (self->_running) self->_dsp->setParamValue(address.UTF8String, value);
+    });
+}
+
+- (void)readMeter:(NSString *)address completion:(void (^)(float))completion {
+    dispatch_async(SHCLocalAudioQueue(), ^{
+        float value = self->_running ? self->_dsp->getParamValue(address.UTF8String) : 0;
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(value); });
+    });
+}
+
+- (void)stop {
+    dispatch_async(SHCLocalAudioQueue(), ^{
+        if (self->_running) self->_dsp->stop();
+        self->_running = NO;
+        self->_dsp.reset();
+        self->_motion.reset();
+        if (self->_activeSession) {
+            [AVAudioSession.sharedInstance setActive:NO
+                withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+            self->_activeSession = NO;
+        }
+    });
+}
+@end

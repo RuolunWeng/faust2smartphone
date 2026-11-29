@@ -53,13 +53,30 @@ the Android resource overlay `app/src/debug/res/xml/remote_network_security.xml`
 with a `domain-config` for the exact host and a public root certificate in
 `app/src/debug/res/raw`. Keep the private CA key outside the app and repository.
 
+## iOS Local + Remote
+
+Prepare one expanded DSP with a revision stamp in the Faust Remote lab, then
+publish and export the same prepared file. Run the normal opt-in command
+`faust2smartphone -iosmotion -remoteonly Prepared.dsp`. The launcher adds
+**Local + Remote** when that file contains a verified stamp. A prepared file
+changed after stamping must be prepared again.
+
+In **Local + Remote**, paste the HTTPS pairing link or scan the QR. The app
+checks the host revision, the embedded DSP revision and the full control
+layout before starting audio. A mismatch offers the original **Remote Only**
+path. The first implementation covers the same supported SHCUI page as Remote
+Only. A touch writes to the compiled phone DSP and to the host. The host meter
+appears in SHCUI. **Phone DSP level** shows a separate native audio signal
+reading. Incoming host parameter feedback does not write to the phone DSP.
+Leaving the session, backgrounding or an audio interruption stops phone audio.
+
+This implementation covers iOS touch. Android Local + Remote, motion routing,
+OSC coexistence and inter-device timing are subsequent validation steps.
+
 ## Next implementation
 
-- Add Local + Remote after the Remote Only device acceptance. Use the existing standalone DSP
-  and require a common instrument revision before forwarding mapped, authorized
-  controls to the host. Keep incoming meter and parameter feedback from
-  generating another outgoing write. Use the existing motion mapping once
-  and forward its mapped parameter only for the assigned group.
+- Extend Local + Remote with a single source for each motion mapping. Forward
+  each mapped parameter only for its authorized group.
 - The `-androidmotion` session uses a separate Activity with the existing
   Android SHCUI drawing and geometry. Android Motion sensors and OSC remain
   with the local instrument. Local + Remote will need a shared lifecycle and
@@ -93,6 +110,13 @@ with a `domain-config` for the exact host and a public root certificate in
   `MainActivity` as its launcher and kept the Android API 19 minimum.
 - The Huawei test submitted the pairing link via ADB. Camera acceptance
   remains a separate device check.
+- The Xcode 26.3 simulator test rejected a different oscillator
+  revision with the same controls before starting audio. With the matching
+  DSP, the simulator showed a local peak followed by zero on release. The
+  signed iPhone SE test then recorded a native DSP peak of 0.05 from the same
+  gesture that drove a 0.05 peak in the Web host DSP. These readings come
+  from the two renderers. Speaker listening and onset timing are separate
+  checks.
 - For physical acceptance, scan a Web, Max or Server Relay QR from the opted-in
   app. Verify local play with Wi-Fi off, then check grouped input and host
   feedback with a second phone. Background the app during a gate hold and
