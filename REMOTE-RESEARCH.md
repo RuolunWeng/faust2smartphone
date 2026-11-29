@@ -31,7 +31,7 @@ export continues to launch the instrument directly.
 
 - The installed 1.1 generator matched the tracked `install/faust2smartphone`
   script. It generated an Xcode project from a two-group DSP with a button,
-  gain slider and meter per group. Xcode built the unmodified generated
+  gain slider and meter per group. Xcode 26.3 built the unmodified generated
   `FaustAPI` Debug target for the generic iOS Simulator with signing disabled.
 - `python3 tests/verify_motion_policies.py` passed 165 shared Motion cases for
   the Java and Objective-C++ templates.
