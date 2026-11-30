@@ -1,12 +1,9 @@
 package com.allensmartfaust.faustapi;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.Dialog;
-import android.content.pm.PackageManager;
+import android.content.Intent;
 import android.graphics.Color;
-import android.hardware.Camera;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,11 +11,7 @@ import android.text.InputType;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
 import android.widget.*;
-import com.google.zxing.*;
-import com.google.zxing.common.HybridBinarizer;
 import org.json.*;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
@@ -523,58 +516,18 @@ public final class RemoteOnlyActivity extends Activity {
         }
     }
 
+    private static final int REQUEST_QR_SCAN = 1;
+
     private void scan() {
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
-            return;
+        startActivityForResult(new Intent(this, PairingScanActivity.class), REQUEST_QR_SCAN);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == REQUEST_QR_SCAN && result == RESULT_OK && data != null) {
+            String pairing = data.getStringExtra(PairingScanActivity.EXTRA_PAIRING_LINK);
+            if (pairing != null) connect(pairing);
         }
-        Dialog dialog = new Dialog(this);
-        SurfaceView preview = new SurfaceView(this);
-        dialog.setContentView(preview);
-        preview.getHolder().addCallback(new SurfaceHolder.Callback() {
-            private Camera camera;
-            private final MultiFormatReader reader = new MultiFormatReader();
-            public void surfaceCreated(SurfaceHolder holder) {
-                try {
-                    camera = Camera.open();
-                    camera.setDisplayOrientation(90);
-                    camera.setPreviewDisplay(holder);
-                    camera.setPreviewCallback((bytes, active) -> {
-                        Camera.Size size = active.getParameters().getPreviewSize();
-                        try {
-                            Result qr = reader.decode(new BinaryBitmap(new HybridBinarizer(new PlanarYUVLuminanceSource(
-                                    bytes, size.width, size.height, 0, 0, size.width, size.height, false))),
-                                    qrHints());
-                            active.setPreviewCallback(null);
-                            main.post(() -> { if (dialog.isShowing()) { dialog.dismiss(); connect(qr.getText()); } });
-                        } catch (ReaderException ignored) { reader.reset(); }
-                    });
-                    camera.startPreview();
-                } catch (Exception failure) { dialog.dismiss(); }
-            }
-            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
-            public void surfaceDestroyed(SurfaceHolder holder) {
-                if (camera != null) {
-                    camera.setPreviewCallback(null);
-                    camera.release();
-                    camera = null;
-                }
-            }
-        });
-        dialog.show();
-        dialog.getWindow().setLayout(-1, -1);
-    }
-
-    private static Map<DecodeHintType, Object> qrHints() {
-        Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
-        hints.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
-        hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
-        return hints;
-    }
-
-    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] grants) {
-        super.onRequestPermissionsResult(request, permissions, grants);
-        if (request == 1 && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) scan();
     }
 
     private void disconnect() {

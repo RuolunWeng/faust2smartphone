@@ -340,6 +340,18 @@ Xcode and a JDK installed to compare geometry, style and Motion policies.
 
 ********
 ********
+### Pair an Android Motion Remote Only export
+
+Build an optional export with `faust2smartphone -androidmotion -remoteonly instrument.dsp`.
+Open **Remote Only**, tap **Scan QR**, and center the complete Desktop pairing
+code in the rear-camera preview. A valid HTTPS pairing code opens the session;
+press Cancel to return to manual link entry.
+
+Use a host certificate the phone trusts. For a private lab CA, a generated app
+can supply `app/src/debug/res/xml/remote_network_security.xml` with a domain
+configuration for the exact lab host and a public CA certificate in
+`app/src/debug/res/raw/`. This override applies to the debug build.
+
 ### 3) For Faust Non-audio Plugin Support Project
 `       faust2smartphone -iosplugin/-androidplugin toto.dsp`
 

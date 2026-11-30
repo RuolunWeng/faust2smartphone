@@ -26,7 +26,27 @@ final class RemoteOnlyRelay extends WebSocketListener {
 
     RemoteOnlyRelay(Listener listener) { this.listener = listener; }
 
-    void connect(String link) throws Exception {
+    public static boolean isPairingLink(String link) {
+        try {
+            parsePairing(link);
+            return true;
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
+    private static final class Pairing {
+        final Request request;
+        final String token;
+
+        Pairing(Request request, String token) {
+            this.request = request;
+            this.token = token;
+        }
+    }
+
+    private static Pairing parsePairing(String link) {
+        if (link == null || link.length() > 4096) throw new IllegalArgumentException("Invalid HTTPS link");
         Uri uri = Uri.parse(link.trim());
         if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
                 || !("/remote/index.html".equals(uri.getPath()) || "/remote/".equals(uri.getPath()))) {
@@ -38,12 +58,18 @@ final class RemoteOnlyRelay extends WebSocketListener {
         if (query.getQueryParameterNames().size() != 2 || query.getQueryParameters("room").size() != 1
                 || query.getQueryParameters("token").size() != 1) throw new IllegalArgumentException();
         String room = query.getQueryParameter("room");
-        token = query.getQueryParameter("token");
+        String token = query.getQueryParameter("token");
         if (room == null || !room.matches("[A-Za-z0-9_-]{1,64}") || token == null || token.isEmpty()
                 || token.length() > 256) throw new IllegalArgumentException();
         Uri relay = uri.buildUpon().scheme("wss").path("/relay/" + room)
                 .clearQuery().fragment(null).build();
-        socket = http.newWebSocket(new Request.Builder().url(relay.toString()).build(), this);
+        return new Pairing(new Request.Builder().url(relay.toString()).build(), token);
+    }
+
+    public void connect(String link) {
+        Pairing pairing = parsePairing(link);
+        token = pairing.token;
+        socket = http.newWebSocket(pairing.request, this);
     }
 
     private void send(WebSocket ws, JSONObject frame, boolean framed) {
