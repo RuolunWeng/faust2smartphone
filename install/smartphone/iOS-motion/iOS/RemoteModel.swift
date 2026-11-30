@@ -50,13 +50,27 @@ public struct RemoteControl: Sendable, Identifiable {
     public let step: Double?
     public let shcui: String?
     public let group: String?
+    let parent: Int
+    let remoteEnabled: Bool
     public var id: String { address }
     public var isMeter: Bool { ["hbargraph", "vbargraph"].contains(type) }
+
+    var padLayout: [Substring]? {
+        guard let fields = shcui?.split(whereSeparator: \.isWhitespace), fields.count == 10,
+              fields[1] == "pad" else { return nil }
+        let numbers = fields.dropFirst(2).compactMap { Int($0) }
+        guard numbers.count == 8, numbers[0...3].allSatisfy({ (0...100).contains($0) }),
+              numbers[2] > 0, numbers[3] > 0, numbers[0] + numbers[2] <= 100,
+              numbers[1] + numbers[3] <= 100, numbers[4...7].allSatisfy({ (0...255).contains($0) })
+        else { return nil }
+        return fields
+    }
 }
 
 public struct RemoteDescriptor: Sendable {
     public let controls: [RemoteControl]
     public let revision: String?
+    private let byAddress: [String: RemoteControl]
 
     public init(json: String) throws {
         guard json.utf8.count <= 1024 * 1024 else { throw RemoteFailure.invalidMessage }
@@ -66,26 +80,30 @@ public struct RemoteDescriptor: Sendable {
         var addresses = Set<String>()
         var itemCount = 0
 
-        func collect(_ nodes: [Node], depth: Int, group: String?) throws {
+        func collect(_ nodes: [Node], depth: Int, group: String?, parent: Int) throws {
             guard depth <= 32 else { throw RemoteFailure.invalidMessage }
             for node in nodes {
                 itemCount += 1
                 guard itemCount <= 4096 else { throw RemoteFailure.invalidMessage }
                 if let children = node.items {
-                    try collect(children, depth: depth + 1, group: depth == 1 ? node.label : group)
+                    try collect(children, depth: depth + 1, group: depth == 1 ? node.label : group, parent: itemCount)
                 } else if let address = node.address {
                     guard address.hasPrefix("/"), address.utf8.count <= 4096,
                           addresses.insert(address).inserted else { throw RemoteFailure.invalidMessage }
                     result.append(RemoteControl(
                         address: address, label: node.label ?? address, type: node.type,
                         minimum: node.min, maximum: node.max, step: node.step,
-                        shcui: node.meta?.compactMap { $0["SHCUI"] }.first, group: group
+                        shcui: node.meta?.compactMap { $0["SHCUI"] }.first, group: group,
+                        parent: parent, remoteEnabled: !(node.meta ?? []).contains {
+                            $0["remote"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "off"
+                        }
                     ))
                 }
             }
         }
-        try collect(tree.ui, depth: 0, group: nil)
+        try collect(tree.ui, depth: 0, group: nil, parent: 0)
         controls = result
+        byAddress = Dictionary(uniqueKeysWithValues: result.map { ($0.address, $0) })
     }
 
     static func instrumentRevision(metadata: String) -> String? {
@@ -96,17 +114,32 @@ public struct RemoteDescriptor: Sendable {
 
     func matchesControls(_ other: RemoteDescriptor) -> Bool {
         guard controls.count == other.controls.count else { return false }
-        let local = Dictionary(uniqueKeysWithValues: controls.map { ($0.address, $0) })
         func matches(_ a: Double?, _ b: Double?) -> Bool {
             if let a, let b { return abs(a - b) <= 0.000001 }
             return a == nil && b == nil
         }
         return other.controls.allSatisfy { item in
-            guard let expected = local[item.address] else { return false }
-            return item.type == expected.type && item.group == expected.group &&
+            guard let expected = byAddress[item.address] else { return false }
+            let legacyPad = expected.type == "checkbox" && item.type == "button" &&
+                expected.padLayout == item.padLayout &&
+                padAxes(for: expected, allowCheckbox: true) != nil && other.padAxes(for: item) != nil
+            return (item.type == expected.type || legacyPad) && item.group == expected.group &&
                 matches(item.minimum, expected.minimum) && matches(item.maximum, expected.maximum) &&
                 matches(item.step, expected.step)
         }
+    }
+
+    func padAxes(for gate: RemoteControl, allowCheckbox: Bool = false) -> (RemoteControl, RemoteControl)? {
+        guard gate.padLayout != nil, gate.remoteEnabled,
+              gate.type == "button" || (allowCheckbox && gate.type == "checkbox") else { return nil }
+        func axis(_ suffix: String) -> RemoteControl? {
+            guard let axis = byAddress[gate.address + suffix], axis.parent == gate.parent, axis.remoteEnabled,
+                  ["hslider", "vslider", "nentry"].contains(axis.type), let min = axis.minimum,
+                  let max = axis.maximum, max > min, (max - min).isFinite else { return nil }
+            return axis
+        }
+        guard let x = axis("_X"), let y = axis("_Y") else { return nil }
+        return (x, y)
     }
 
     private struct Tree: Decodable {

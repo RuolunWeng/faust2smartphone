@@ -21,7 +21,8 @@ Check that `faust2smartphone -help` lists `-remoteonly` before exporting.
 - Remote Only runs in a separate screen before the original instrument's audio
   initialization. It renders the first supported SHCUI page using native
   `CustomButton` controls and the host's coordinates and colors. The supported
-  controls are `button`, `nentry`, `hbargraph` and `vbargraph`. In a grouped
+  controls include `button`, `nentry`, `hbargraph`, `vbargraph` and
+  three-address Pads. In a grouped
   room the page shows the assigned group's controls. Sound comes from the host
   when it has a DSP and audio output.
 - On Android, tap either side of an `nentry` such as **Gain** to step the
@@ -77,6 +78,20 @@ local setting without another Relay write. Remote button state updates the
 display. The phone plays its local gate from its own touch.
 Leaving or backgrounding ends the session and stops phone audio. On iOS an
 audio interruption also ends the session.
+
+A Desktop Workshop host can describe a legacy checkbox Pad as a
+momentary Relay button. Local + Remote allows that one directional
+change after both instrument revisions match. Both descriptions must
+identify the same SHCUI Pad and contain its two writable continuous axes
+in the same group. All control addresses, groups and numeric ranges
+still have to match. A conversion of an ordinary checkbox is rejected.
+Pad touches send both axes and the gate to the local DSP and the host.
+Incoming Pad state refreshes the native view. Local Pad audio follows
+this phone's touch.
+
+Run the matching regression from this repository with
+`swiftc install/smartphone/iOS-motion/iOS/RemoteModel.swift tests/RemotePadContract.swift -o /tmp/remote-pad-contract`
+and execute `/tmp/remote-pad-contract`.
 
 Android Local + Remote currently accepts output-only DSPs. Its existing local
 play entry handles microphone instruments. Motion routing, OSC coexistence

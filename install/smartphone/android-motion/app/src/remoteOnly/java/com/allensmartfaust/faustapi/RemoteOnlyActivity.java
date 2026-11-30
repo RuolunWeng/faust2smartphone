@@ -31,6 +31,7 @@ public final class RemoteOnlyActivity extends Activity {
     private final Map<String, Widget> widgets = new HashMap<>();
     private final Map<String, Double> values = new HashMap<>();
     private final Map<String, Double> pendingParameters = new HashMap<>();
+    private final Map<String, Widget> padsByPath = new HashMap<>();
     private FrameLayout controls;
     private TextView status;
     private TextView localMeter;
@@ -230,7 +231,8 @@ public final class RemoteOnlyActivity extends Activity {
 
     private void showSession(JSONObject description, String group, Set<String> writable, Set<String> readable,
                              Map<String, Double> snapshot, JSONArray meters) throws JSONException {
-        collect(description.getJSONArray("ui"), group, "", 0, new int[]{0}, writable, readable);
+        Map<String, LocalRemoteInstrument.Control> controls = LocalRemoteInstrument.controls(description);
+        collect(description.getJSONArray("ui"), group, "", 0, new int[]{0}, writable, readable, controls);
         for (Map.Entry<String, Double> value : snapshot.entrySet()) show(value.getKey(), value.getValue());
         updateMeters(meters, null);
         sessionReady = true;
@@ -262,7 +264,8 @@ public final class RemoteOnlyActivity extends Activity {
     }
 
     private void collect(JSONArray nodes, String allowed, String group, int depth, int[] count,
-                         Set<String> writable, Set<String> readable) throws JSONException {
+                         Set<String> writable, Set<String> readable,
+                         Map<String, LocalRemoteInstrument.Control> descriptors) throws JSONException {
         if (depth > 32) throw new JSONException("Excess nesting");
         for (int i = 0; i < nodes.length(); i++) {
             if (++count[0] > 4096) throw new JSONException("Too many controls");
@@ -270,15 +273,15 @@ public final class RemoteOnlyActivity extends Activity {
             JSONArray items = node.optJSONArray("items");
             if (items != null) {
                 collect(items, allowed, depth == 1 ? node.optString("label") : group, depth + 1,
-                        count, writable, readable);
+                        count, writable, readable, descriptors);
             } else if (allowed.isEmpty() || allowed.equals(group)) {
                 Set<String> available = node.optString("type").endsWith("bargraph") ? readable : writable;
-                if (available.contains(node.optString("address"))) add(node);
+                if (available.contains(node.optString("address"))) add(node, descriptors, writable);
             }
         }
     }
 
-    private void add(JSONObject node) {
+    private void add(JSONObject node, Map<String, LocalRemoteInstrument.Control> descriptors, Set<String> writable) {
         JSONArray metadata = node.optJSONArray("meta");
         if (metadata == null || widgets.size() >= 12) return;
         String address = node.optString("address");
@@ -288,7 +291,12 @@ public final class RemoteOnlyActivity extends Activity {
             JSONObject entry = metadata.optJSONObject(i);
             if (entry == null || !entry.has("SHCUI")) continue;
             String[] fields = entry.optString("SHCUI").trim().split("\\s+");
-            if (fields.length != 10 || !type.equals(fields[1]) || (page != null && !page.equals(fields[0]))) return;
+            if (fields.length != 10 || (page != null && !page.equals(fields[0]))) return;
+            LocalRemoteInstrument.PadAxes pad = null;
+            if ("pad".equals(fields[1])) {
+                pad = LocalRemoteInstrument.padAxes(descriptors, address, false);
+                if (pad == null || !writable.contains(pad.xPath) || !writable.contains(pad.yPath)) return;
+            } else if (!type.equals(fields[1])) return;
             int[] numbers = new int[8];
             try {
                 for (int j = 0; j < numbers.length; j++) numbers[j] = Integer.parseInt(fields[j + 2]);
@@ -298,10 +306,15 @@ public final class RemoteOnlyActivity extends Activity {
             if (rect == null) return;
             int color = Color.argb(numbers[7], numbers[4], numbers[5], numbers[6]);
             Widget widget;
-            try { widget = new Widget(node, address, rect, color); }
+            try { widget = new Widget(node, address, rect, color, pad); }
             catch (IllegalArgumentException invalid) { return; }
             page = fields[0];
             widgets.put(address, widget);
+            if (pad != null) {
+                padsByPath.put(address, widget);
+                padsByPath.put(pad.xPath, widget);
+                padsByPath.put(pad.yPath, widget);
+            }
             place(widget, controls.getWidth(), controls.getHeight());
             controls.addView(widget.view);
             return;
@@ -320,8 +333,11 @@ public final class RemoteOnlyActivity extends Activity {
 
     private void show(String path, double value) {
         Widget widget = widgets.get(path);
-        if (widget == null || !Float.isFinite((float)value)) return;
+        Widget pad = padsByPath.get(path);
+        if (!Float.isFinite((float)value) || (widget == null && pad == null)) return;
         values.put(path, value);
+        if (pad != null) pad.showPad();
+        if (widget == null) return;
         if (widget.policy != null) widget.view.displayNumber((float)value);
         else if ("button".equals(widget.type)) {
             widget.view.setAlpha(value == 0 ? 1f : .78f);
@@ -345,6 +361,10 @@ public final class RemoteOnlyActivity extends Activity {
 
     private void receiveParameter(String path, double value) {
         if (!Float.isFinite((float)value)) return;
+        if (padsByPath.containsKey(path)) {
+            show(path, value);
+            return;
+        }
         Widget widget = widgets.get(path);
         if (widget == null) {
             if (instrument != null && !sessionReady) pendingParameters.put(path, value);
@@ -390,11 +410,15 @@ public final class RemoteOnlyActivity extends Activity {
         final int[] rect;
         final float minimum, maximum;
         final ShcuiNumberPolicy policy;
+        final LocalRemoteInstrument.PadAxes pad;
+        final String gatePath;
         int gatePointer = -1;
 
-        Widget(JSONObject node, String address, int[] rect, int color) {
+        Widget(JSONObject node, String address, int[] rect, int color, LocalRemoteInstrument.PadAxes pad) {
             this.rect = rect;
-            type = node.optString("type");
+            this.pad = pad;
+            gatePath = address;
+            type = pad == null ? node.optString("type") : "pad";
             label = node.optString("label", address);
             minimum = (float)node.optDouble("min", 0);
             maximum = (float)node.optDouble("max", 1);
@@ -404,15 +428,24 @@ public final class RemoteOnlyActivity extends Activity {
                 case "nentry":
                     policy = new ShcuiNumberPolicy(minimum, maximum, node.optDouble("step"));
                     break;
-                case "button": case "hbargraph": case "vbargraph":
+                case "button": case "pad": case "hbargraph": case "vbargraph":
                     policy = null;
                     break;
                 default: throw new IllegalArgumentException("Unsupported SHCUI control");
             }
             ArrayList<Float> initial = new ArrayList<>();
             initial.add(0f);
-            view = CustomButtonFactory.createButtonWithParams(RemoteOnlyActivity.this, type,
-                    0, 0, 1, 1, label, address, 0, color, initial);
+            if (pad == null) {
+                view = CustomButtonFactory.createButtonWithParams(RemoteOnlyActivity.this, type,
+                        0, 0, 1, 1, label, address, 0, color, initial);
+            } else {
+                view = new CustomButton(RemoteOnlyActivity.this);
+                view.setCustomButtonType(type);
+                view.setNameForButton(label);
+                view.setPathForButton(address);
+                view.setSelectedColor(color);
+                view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> showPad());
+            }
             view.setContentDescription(label);
             if (type.endsWith("bargraph")) {
                 view.setEnabled(false);
@@ -448,15 +481,39 @@ public final class RemoteOnlyActivity extends Activity {
                 return true;
             }
             if (action == MotionEvent.ACTION_DOWN) {
+                if (pad != null && (view.getWidth() == 0 || view.getHeight() == 0)) return false;
                 gatePointer = event.getPointerId(0);
                 view.setPressed(true);
+                if (pad != null) movePad(event, 0);
                 write(address, 1);
+            } else if (pad != null && action == MotionEvent.ACTION_MOVE) {
+                int pointer = event.findPointerIndex(gatePointer);
+                if (pointer >= 0 && view.getWidth() > 0 && view.getHeight() > 0) movePad(event, pointer);
             } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP ||
                     (action == MotionEvent.ACTION_POINTER_UP && event.getPointerId(event.getActionIndex()) == gatePointer)) {
                 release(address);
             }
             return true;
         }
+
+        private void movePad(MotionEvent event, int pointer) {
+            double x = clamp((double)event.getX(pointer) / view.getWidth());
+            double y = clamp(1 - (double)event.getY(pointer) / view.getHeight());
+            write(pad.xPath, pad.x.min + (pad.x.max - pad.x.min) * x);
+            write(pad.yPath, pad.y.min + (pad.y.max - pad.y.min) * y);
+        }
+
+        void showPad() {
+            Double x = values.get(pad.xPath), y = values.get(pad.yPath), gate = values.get(gatePath);
+            if (x == null || y == null || gate == null) return;
+            float nx = (float)clamp((x - pad.x.min) / (pad.x.max - pad.x.min));
+            float ny = (float)clamp((y - pad.y.min) / (pad.y.max - pad.y.min));
+            view.updatePadButton(nx, ny);
+            view.setContentDescription(String.format(Locale.ROOT, "%s %s %.2f %.2f",
+                    label, gate == 0 ? "Released" : "Held", nx, ny));
+        }
+
+        private double clamp(double value) { return Math.max(0, Math.min(1, value)); }
 
         void release(String address) {
             if (gatePointer < 0) return;
@@ -538,6 +595,7 @@ public final class RemoteOnlyActivity extends Activity {
         sessionReady = false;
         inputs = outputs = null;
         widgets.clear();
+        padsByPath.clear();
         values.clear();
         pendingParameters.clear();
         controls.removeAllViews();

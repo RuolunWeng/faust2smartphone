@@ -138,13 +138,13 @@ final class LocalRemoteInstrument {
         });
     }
 
-    private static Map<String, Control> controls(JSONObject json) throws JSONException {
+    static Map<String, Control> controls(JSONObject json) throws JSONException {
         Map<String, Control> result = new HashMap<>();
-        collect(json.getJSONArray("ui"), result, "", 0, new int[]{0});
+        collect(json.getJSONArray("ui"), result, "", 0, 0, new int[]{0});
         return result;
     }
 
-    private static void collect(JSONArray nodes, Map<String, Control> controls, String group, int depth, int[] count)
+    private static void collect(JSONArray nodes, Map<String, Control> controls, String group, int depth, int parent, int[] count)
             throws JSONException {
         if (depth > 32) throw new JSONException("Too many nested groups");
         for (int i = 0; i < nodes.length(); i++) {
@@ -152,10 +152,10 @@ final class LocalRemoteInstrument {
             JSONObject node = nodes.getJSONObject(i);
             JSONArray children = node.optJSONArray("items");
             if (children != null) {
-                collect(children, controls, depth == 1 ? node.getString("label") : group, depth + 1, count);
+                collect(children, controls, depth == 1 ? node.getString("label") : group, depth + 1, count[0], count);
             } else if (node.has("address")) {
                 String address = node.getString("address");
-                if (!address.startsWith("/") || controls.put(address, new Control(node, group)) != null)
+                if (!address.startsWith("/") || controls.put(address, new Control(node, group, parent)) != null)
                     throw new JSONException("Invalid control address");
             }
         }
@@ -177,27 +177,87 @@ final class LocalRemoteInstrument {
     private static boolean sameControls(Map<String, Control> local, Map<String, Control> remote) {
         if (!local.keySet().equals(remote.keySet())) return false;
         for (Map.Entry<String, Control> entry : local.entrySet()) {
-            if (!entry.getValue().matches(remote.get(entry.getKey()))) return false;
+            String address = entry.getKey();
+            Control expected = entry.getValue(), actual = remote.get(address);
+            boolean legacy = "checkbox".equals(expected.type) && "button".equals(actual.type)
+                    && Objects.equals(expected.padLayout, actual.padLayout)
+                    && padAxes(local, address, true) != null && padAxes(remote, address, false) != null;
+            if ((!expected.type.equals(actual.type) && !legacy) || !expected.matchesRangeAndGroup(actual)) return false;
         }
         return true;
     }
 
-    private static final class Control {
-        final String type, group;
+    static final class PadAxes {
+        final String xPath, yPath;
+        final Control x, y;
+
+        PadAxes(String address, Control x, Control y) {
+            xPath = address + "_X";
+            yPath = address + "_Y";
+            this.x = x;
+            this.y = y;
+        }
+    }
+
+    static PadAxes padAxes(Map<String, Control> controls, String address, boolean allowCheckbox) {
+        Control gate = controls.get(address);
+        if (gate == null || !gate.remoteEnabled || gate.padLayout == null ||
+                (!"button".equals(gate.type) && !(allowCheckbox && "checkbox".equals(gate.type)))) return null;
+        Control x = controls.get(address + "_X"), y = controls.get(address + "_Y");
+        return x != null && y != null && x.isPadAxis(gate.parent) && y.isPadAxis(gate.parent)
+                ? new PadAxes(address, x, y) : null;
+    }
+
+    static final class Control {
+        final String type, group, padLayout;
+        final int parent;
+        final boolean remoteEnabled;
         final double min, max, step;
 
-        Control(JSONObject node, String group) throws JSONException {
+        Control(JSONObject node, String group, int parent) throws JSONException {
             type = node.getString("type");
             this.group = group;
+            this.parent = parent;
             min = node.optDouble("min");
             max = node.optDouble("max");
             step = node.optDouble("step");
+            boolean enabled = true;
+            String layout = null;
+            JSONArray metadata = node.optJSONArray("meta");
+            if (metadata != null) {
+                for (int i = 0; i < metadata.length(); i++) {
+                    JSONObject entry = metadata.getJSONObject(i);
+                    if (entry.optString("remote").trim().equalsIgnoreCase("off")) enabled = false;
+                    if (layout == null && entry.has("SHCUI")) layout = entry.optString("SHCUI");
+                }
+            }
+            remoteEnabled = enabled;
+            padLayout = padLayout(layout);
+        }
+
+        private static String padLayout(String layout) {
+            if (layout == null) return null;
+            String[] fields = layout.trim().split("\\s+");
+            if (fields.length != 10 || !"pad".equals(fields[1])) return null;
+            int[] numbers = new int[8];
+            try {
+                for (int i = 0; i < numbers.length; i++) numbers[i] = Integer.parseInt(fields[i + 2]);
+            } catch (NumberFormatException invalid) { return null; }
+            if (numbers[0] < 0 || numbers[1] < 0 || numbers[2] <= 0 || numbers[3] <= 0 ||
+                    (long)numbers[0] + numbers[2] > 100 || (long)numbers[1] + numbers[3] > 100) return null;
+            for (int i = 4; i < numbers.length; i++) if (numbers[i] < 0 || numbers[i] > 255) return null;
+            return String.join(" ", fields);
+        }
+
+        boolean isPadAxis(int gateParent) {
+            return parent == gateParent && remoteEnabled && max > min && Double.isFinite(max - min) &&
+                    ("hslider".equals(type) || "vslider".equals(type) || "nentry".equals(type));
         }
 
         boolean meter() { return type.equals("hbargraph") || type.equals("vbargraph"); }
 
-        boolean matches(Control other) {
-            return type.equals(other.type) && group.equals(other.group) &&
+        boolean matchesRangeAndGroup(Control other) {
+            return group.equals(other.group) &&
                     equal(min, other.min) && equal(max, other.max) && equal(step, other.step);
         }
 

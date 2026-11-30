@@ -8,6 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
             layout:(CGRect)layout color:(UIColor *)color NS_SWIFT_NAME(addControl(type:label:address:layout:color:));
 - (void)showValue:(CGFloat)value minimum:(CGFloat)minimum maximum:(CGFloat)maximum
         atAddress:(NSString *)address NS_SWIFT_NAME(showValue(_:minimum:maximum:address:));
+- (void)showPadGate:(CGFloat)gate x:(CGFloat)x y:(CGFloat)y address:(NSString *)address
+    NS_SWIFT_NAME(showPad(gate:x:y:address:));
 - (void)clear;
 @end
 NS_ASSUME_NONNULL_END

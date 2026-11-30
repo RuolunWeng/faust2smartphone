@@ -68,6 +68,8 @@ private final class RemotePanel: UIViewController {
     private var lastWrite: Task<Void, Never>?
     private var controls: [String: RemoteControl] = [:]
     private var values: [String: Double] = [:]
+    private var padAxes: [String: (RemoteControl, RemoteControl)] = [:]
+    private var padByPath: [String: String] = [:]
 
     init(localRevision: String? = nil) {
         self.localRevision = localRevision
@@ -120,7 +122,15 @@ private final class RemotePanel: UIViewController {
             stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             surface.heightAnchor.constraint(equalToConstant: 290)
         ])
-        surface.writeGate = { [weak self] path, value in self?.send(path, value: value) }
+        surface.writeGate = { [weak self] path, value in
+            guard let self else { return }
+            if let gate = self.padByPath[path], gate != path,
+               let axis = self.controls[path], let min = axis.minimum, let max = axis.maximum {
+                self.send(path, value: min + (max - min) * value)
+            } else {
+                self.send(path, value: value)
+            }
+        }
         surface.stepNumber = { [weak self] path, direction in
             guard let self, let control = self.controls[path], let value = self.values[path],
                   let minimum = control.minimum, let maximum = control.maximum,
@@ -304,8 +314,16 @@ private final class RemotePanel: UIViewController {
                 : snapshot.values[control.address] != nil
             guard available, let metadata = control.shcui else { continue }
             let parts = metadata.split(whereSeparator: \.isWhitespace)
-            guard parts.count == 10, ["button", "nentry", "hbargraph", "vbargraph"].contains(control.type),
-                  parts[1] == control.type, page == nil || page == String(parts[0]) else { continue }
+            guard parts.count == 10, page == nil || page == String(parts[0]) else { continue }
+            let type = String(parts[1])
+            let axes = type == "pad" ? snapshot.descriptor.padAxes(for: control) : nil
+            if type == "pad" {
+                guard let (x, y) = axes, snapshot.values[x.address] != nil, snapshot.values[y.address] != nil
+                else { continue }
+            } else {
+                guard type == control.type,
+                      ["button", "nentry", "hbargraph", "vbargraph"].contains(type) else { continue }
+            }
             let numbers = parts.dropFirst(2).compactMap { Int($0) }
             guard numbers.count == 8,
                   numbers[0...3].allSatisfy({ (0...100).contains($0) }),
@@ -315,11 +333,18 @@ private final class RemotePanel: UIViewController {
             else { continue }
             page = String(parts[0])
             controls[control.address] = control
+            if let (x, y) = axes {
+                padAxes[control.address] = (x, y)
+                for member in [control, x, y] {
+                    controls[member.address] = member
+                    padByPath[member.address] = control.address
+                }
+            }
             let bounds = CGRect(x: CGFloat(numbers[0]) / 100, y: CGFloat(numbers[1]) / 100,
                                 width: CGFloat(numbers[2]) / 100, height: CGFloat(numbers[3]) / 100)
             let color = UIColor(red: CGFloat(numbers[4]) / 255, green: CGFloat(numbers[5]) / 255,
                                 blue: CGFloat(numbers[6]) / 255, alpha: CGFloat(numbers[7]) / 255)
-            surface.addControl(type: control.type, label: control.label, address: control.address,
+            surface.addControl(type: type, label: control.label, address: control.address,
                                layout: bounds, color: color)
         }
         for (path, value) in inputs.merging(snapshot.meters, uniquingKeysWith: { first, _ in first }) {
@@ -332,12 +357,21 @@ private final class RemotePanel: UIViewController {
         guard let control = controls[path] else { return }
         values[path] = value
         surface.showValue(value, minimum: control.minimum ?? 0, maximum: control.maximum ?? 1, address: path)
+        if let gate = padByPath[path], let (x, y) = padAxes[gate], let gateValue = values[gate],
+           let xValue = normalized(x), let yValue = normalized(y) {
+            surface.showPad(gate: gateValue, x: xValue, y: yValue, address: gate)
+        }
+    }
+
+    private func normalized(_ control: RemoteControl) -> Double? {
+        guard let raw = values[control.address], let min = control.minimum, let max = control.maximum else { return nil }
+        return Swift.min(1, Swift.max(0, (raw - min) / (max - min)))
     }
 
     private func receiveParameter(_ path: String, value: Double) {
         guard let control = controls[path], Float(value).isFinite else { return }
         // Shared numeric settings follow the host. Remote gates never trigger phone audio.
-        if control.type == "nentry", values[path] != value { audio?.write(Float(value), address: path) }
+        if control.type == "nentry", padByPath[path] == nil, values[path] != value { audio?.write(Float(value), address: path) }
         update(path, value: value)
     }
 
@@ -384,6 +418,8 @@ private final class RemotePanel: UIViewController {
         }
         controls.removeAll()
         values.removeAll()
+        padAxes.removeAll()
+        padByPath.removeAll()
         surface.clear()
         status.text = idleStatus
     }

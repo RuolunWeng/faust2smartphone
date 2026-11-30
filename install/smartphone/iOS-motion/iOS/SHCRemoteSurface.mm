@@ -1,9 +1,42 @@
 #import "SHCRemoteSurface.h"
 #import "CustomButton.h"
 
+@interface SHCRemotePad : CustomButton
+@property (nonatomic, weak) UITouch *activeTouch;
+@end
+
+@implementation SHCRemotePad
+- (void)sendPosition:(UITouch *)touch {
+    CGPoint point = [touch locationInView:self];
+    CGFloat x = MIN(MAX(point.x / self.bounds.size.width, 0), 1);
+    CGFloat y = MIN(MAX(1 - point.y / self.bounds.size.height, 0), 1);
+    [self.delegate buttonTappedWithPath:[self.pathForButton stringByAppendingString:@"_X"] value:x];
+    [self.delegate buttonTappedWithPath:[self.pathForButton stringByAppendingString:@"_Y"] value:y];
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (self.activeTouch || CGRectIsEmpty(self.bounds)) return;
+    self.activeTouch = touches.anyObject;
+    [self sendPosition:self.activeTouch];
+    [self.delegate buttonTappedWithPath:self.pathForButton value:1];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *touch = self.activeTouch;
+    if (touch && [touches containsObject:touch] && !CGRectIsEmpty(self.bounds)) [self sendPosition:touch];
+}
+- (void)releaseTouches:(NSSet<UITouch *> *)touches {
+    UITouch *touch = self.activeTouch;
+    if (!touch || ![touches containsObject:touch]) return;
+    self.activeTouch = nil;
+    [self.delegate buttonTappedWithPath:self.pathForButton value:0];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self releaseTouches:touches]; }
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self releaseTouches:touches]; }
+@end
+
 @interface SHCRemoteSurface () <CustomButtonDelegate>
 @property (nonatomic, strong) NSMutableDictionary<NSString *, CustomButton *> *controls;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *layouts;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *padPositions;
 @end
 
 @implementation SHCRemoteSurface
@@ -11,14 +44,18 @@
     if ((self = [super initWithFrame:frame])) {
         _controls = [NSMutableDictionary dictionary];
         _layouts = [NSMutableDictionary dictionary];
+        _padPositions = [NSMutableDictionary dictionary];
     }
     return self;
 }
 - (void)addControl:(NSString *)type label:(NSString *)label address:(NSString *)address
             layout:(CGRect)layout color:(UIColor *)color {
     if (self.controls[address]) return;
-    CustomButton *control = [[CustomButton alloc] initWithButtonType:type X:0 Y:0 Width:160 Height:48
-                                                                name:label path:address tag:0 selectedColor:color lineInits:@[@0]];
+    BOOL isPad = [type isEqualToString:@"pad"];
+    Class style = isPad ? SHCRemotePad.class : CustomButton.class;
+    CustomButton *control = [[style alloc] initWithButtonType:type X:0 Y:0 Width:160 Height:48
+                                                       name:label path:address tag:0 selectedColor:color
+                                                  lineInits:isPad ? @[@0, @0] : @[@0]];
     if (!control) return;
     control.delegate = self;
     control.isAccessibilityElement = YES;
@@ -42,11 +79,14 @@
         if (!CGRectEqualToRect(self.controls[address].frame, frame)) {
             self.controls[address].frame = frame;
             [self.controls[address] initStatus];
+            NSArray *padPosition = self.padPositions[address];
+            if (padPosition) [self.controls[address] updateTouchUIWithValue:padPosition];
         }
     }
 }
 - (void)showValue:(CGFloat)value minimum:(CGFloat)minimum maximum:(CGFloat)maximum atAddress:(NSString *)address {
     CustomButton *control = self.controls[address];
+    if (!control) return;
     if ([control.customButtonType isEqualToString:@"nentry"]) {
         [control displayNentryValue:value unit:@""];
     } else if ([control.customButtonType isEqualToString:@"button"]) {
@@ -57,6 +97,13 @@
         control.accessibilityValue = [NSString stringWithFormat:@"%.4g", (double)value];
     }
 }
+- (void)showPadGate:(CGFloat)gate x:(CGFloat)x y:(CGFloat)y address:(NSString *)address {
+    CustomButton *pad = self.controls[address];
+    NSArray *values = @[@(gate), @(x), @(y)];
+    self.padPositions[address] = values;
+    [pad updateTouchUIWithValue:values];
+    pad.accessibilityValue = [NSString stringWithFormat:@"%@ %.2f %.2f", gate != 0 ? @"Held" : @"Released", x, y];
+}
 - (void)clear {
     for (CustomButton *control in self.controls.allValues) {
         control.delegate = nil;
@@ -64,6 +111,7 @@
     }
     [self.controls removeAllObjects];
     [self.layouts removeAllObjects];
+    [self.padPositions removeAllObjects];
 }
 - (void)buttonTappedWithPath:(NSString *)path value:(CGFloat)value {
     if (self.writeGate) self.writeGate(path, value);
