@@ -65,7 +65,7 @@ final class ShcuiControls {
                 ShcuiNumberPolicy policy = numberPolicy(button);
                 if (policy == null || !current(button)) return;
                 try {
-                    write(button, (float)policy.increment(dsp.getParamValue(button.pathForButton), direction));
+                    write(button, (float)policy.increment(activity.readShcui(button.pathForButton, false), direction));
                 } catch (IllegalArgumentException ignored) {
                     // The DSP can publish a non-finite value independently of the editor.
                 }
@@ -76,7 +76,7 @@ final class ShcuiControls {
     }
 
     boolean current(CustomButton button) {
-        return active && dsp == MainActivity.dspFaust && dsp.isRunning()
+        return active && dsp == MainActivity.dspFaust && activity.shcuiAvailable()
                 && controls.contains(button) && activity.touchUItabView != null
                 && button.shcuiTab.equals(activity.touchUItabView.getSelectedTab());
     }
@@ -92,13 +92,12 @@ final class ShcuiControls {
 
     private void write(CustomButton button, float value) {
         if (!current(button) || !ShcuiNumberPolicy.isFinite(value)) return;
-        dsp.setParamValue(button.pathForButton, value);
-        activity.remoteGesture(button.pathForButton, value);
+        activity.writeShcui(button.pathForButton, value);
         refresh(button);
     }
 
     void refresh() {
-        if (!active || dsp != MainActivity.dspFaust || !dsp.isRunning() || activity.touchUItabView == null) return;
+        if (!active || dsp != MainActivity.dspFaust || !activity.shcuiAvailable() || activity.touchUItabView == null) return;
         String tab = activity.touchUItabView.getSelectedTab();
         for (CustomButton button : controls) if (button.shcuiTab.equals(tab)) refresh(button);
     }
@@ -106,8 +105,7 @@ final class ShcuiControls {
     private void refresh(CustomButton button) {
         boolean meter = button.customButtonType.endsWith("bargraph");
         String path = button.pathForButton;
-        float value = dsp.getParamValue(path);
-        if (meter) value = activity.remoteMeter(path, value);
+        float value = activity.readShcui(path, meter);
         if (!ShcuiNumberPolicy.isFinite(value)) return;
         if (button.hasMenuStyle()) button.displayMenuValue(value);
         else if (button.hasRadioStyle()) button.displayRadioValue(value);
@@ -133,8 +131,8 @@ final class ShcuiControls {
                     String x = path + "_X";
                     String y = path + "_Y";
                     button.displayPadValue(value >= 0.5f,
-                            normalizedValue(x, dsp.getParamValue(x)),
-                            normalizedValue(y, dsp.getParamValue(y)));
+                            normalizedValue(x, activity.readShcui(x, false)),
+                            normalizedValue(y, activity.readShcui(y, false)));
                     break;
             }
         }
@@ -162,7 +160,7 @@ final class ShcuiControls {
         EditText field = new EditText(activity);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setText(Float.toString(dsp.getParamValue(button.pathForButton)));
+        field.setText(Float.toString(activity.readShcui(button.pathForButton, false)));
         field.setSelectAllOnFocus(true);
         field.setContentDescription(button.getDisplayName());
         AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(button.getDisplayName())

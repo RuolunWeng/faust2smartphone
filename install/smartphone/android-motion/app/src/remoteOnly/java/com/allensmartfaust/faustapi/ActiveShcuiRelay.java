@@ -28,6 +28,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
     private final String revision;
     private Session active;
     private boolean scanMotion;
+    private boolean scanRemoteOnly;
     private String scannedLink;
 
     public ActiveShcuiRelay(MainActivity activity) {
@@ -43,15 +44,15 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             return;
         }
         String[] choices = revision == null ? new String[]{"Remote Only"}
-                : new String[]{"Remote Only", "Local + Remote"};
+                : new String[]{"Remote Only", "Local + Remote", "Remote Only · Other instrument"};
         new AlertDialog.Builder(activity).setTitle("Remote")
                 .setItems(choices, (d, i) -> {
-                    if (i == 0) activity.startActivity(new Intent(activity, RemoteOnlyActivity.class));
-                    else pairing();
+                    if (revision == null || i == 2) activity.startActivity(new Intent(activity, RemoteOnlyActivity.class));
+                    else pairing(i == 0);
                 }).setNegativeButton(android.R.string.cancel, null).show();
     }
 
-    private void pairing() {
+    private void pairing(boolean remoteOnly) {
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         EditText link = new EditText(activity);
@@ -63,10 +64,11 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         share.setText("Share accelerometer");
         layout.addView(link);
         layout.addView(share);
-        new AlertDialog.Builder(activity).setTitle("Local + Remote").setView(layout)
-                .setPositiveButton("Connect", (d, i) -> connect(link.getText().toString(), share.isChecked()))
+        new AlertDialog.Builder(activity).setTitle(remoteOnly ? "Remote Only" : "Local + Remote").setView(layout)
+                .setPositiveButton("Connect", (d, i) -> connect(link.getText().toString(), share.isChecked(), remoteOnly))
                 .setNeutralButton("Scan QR", (d, i) -> {
                     scanMotion = share.isChecked();
+                    scanRemoteOnly = remoteOnly;
                     activity.startActivityForResult(new Intent(activity, PairingScanActivity.class), SCAN);
                 })
                 .setNegativeButton(android.R.string.cancel, null).show();
@@ -82,14 +84,14 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         if (scannedLink == null) return;
         String link = scannedLink;
         scannedLink = null;
-        connect(link, scanMotion);
+        connect(link, scanMotion, scanRemoteOnly);
     }
 
-    private void connect(String link, boolean motion) {
+    private void connect(String link, boolean motion, boolean remoteOnly) {
         DspFaust dsp = MainActivity.dspFaust;
         if (dsp == null || !dsp.isRunning() || revision == null) return;
         close();
-        Session next = new Session(dsp, motion);
+        Session next = new Session(dsp, motion, remoteOnly);
         active = next;
         try {
             next.relay.connect(link);
@@ -108,12 +110,24 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         main.removeCallbacks(old.heartbeat);
         main.removeCallbacks(old.timeout);
         old.relay.close();
+        if (old.remoteOnlyReady) activity.resumeLocalAfterRemote();
     }
 
     @Override public void write(String path, float value) {
         Session session = active;
         if (session != null && session.current() && session.writable.contains(path) &&
-                session.allowed(session.controls.get(path))) session.relay.set(path, value);
+                session.allowed(session.controls.get(path))) {
+            if (session.remoteOnlyReady) session.values.put(path, value);
+            session.relay.set(path, value);
+        }
+    }
+
+    @Override public boolean remoteOnly() {
+        return active != null && active.remoteOnlyReady;
+    }
+
+    @Override public Float value(String path) {
+        return remoteOnly() ? active.values.get(path) : null;
     }
 
     @Override public Float meter(String path) {
@@ -144,7 +158,9 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
     private final class Session implements RemoteOnlyRelay.Listener {
         final RemoteOnlyRelay relay = new RemoteOnlyRelay(this);
         final DspFaust dsp;
-        final boolean share;
+        final boolean share, remoteOnly;
+        boolean remoteOnlyReady;
+        final Map<String, Float> values = new HashMap<>();
         final Set<String> writable = new HashSet<>();
         final Map<String, Float> meters = new HashMap<>();
         Map<String, LocalRemoteInstrument.Control> controls = new HashMap<>();
@@ -161,12 +177,13 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             }
         };
 
-        Session(DspFaust dsp, boolean share) {
+        Session(DspFaust dsp, boolean share, boolean remoteOnly) {
             this.dsp = dsp;
             this.share = share;
+            this.remoteOnly = remoteOnly;
         }
 
-        boolean current() { return active == this && MainActivity.dspFaust == dsp && dsp.isRunning(); }
+        boolean current() { return active == this && MainActivity.dspFaust == dsp && (remoteOnlyReady || dsp.isRunning()); }
 
         boolean allowed(LocalRemoteInstrument.Control c) {
             return c != null && c.remoteEnabled && !c.motionMapped && (group.isEmpty() || group.equals(c.group));
@@ -223,8 +240,14 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
                     axes |= 1 << control.accelerationAxis;
                 }
             }
+            if (remoteOnly) {
+                activity.prepareRemoteOnly();
+                remoteOnlyReady = true;
+                activity.remoteOnlyReady();
+            }
             main.removeCallbacks(timeout);
-            report("Local + Remote connected" + (group.isEmpty() ? "" : " · " + group));
+            report((remoteOnly ? "Remote Only connected" : "Local + Remote connected")
+                    + (group.isEmpty() ? "" : " · " + group));
         }
 
         private void updateMeters(JSONArray values, JSONArray indices) throws JSONException {
@@ -239,13 +262,17 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
 
         private void receive(String path, double value) {
             LocalRemoteInstrument.Control c = controls.get(path);
-            if (!allowed(c) || "button".equals(c.type) || c.padLayout != null ||
-                    !Float.isFinite((float)value)) return;
+            if (c == null || !Float.isFinite((float)value)) return;
+            if (Double.isFinite(c.min) && Double.isFinite(c.max)) value = Math.max(c.min, Math.min(c.max, value));
+            if (remoteOnly) {
+                values.put(path, (float) value);
+                return;
+            }
+            if (!allowed(c) || "button".equals(c.type) || c.padLayout != null) return;
             if (path.endsWith("_X") || path.endsWith("_Y")) {
                 LocalRemoteInstrument.Control pad = controls.get(path.substring(0, path.length() - 2));
                 if (pad != null && pad.padLayout != null) return;
             }
-            if (Double.isFinite(c.min) && Double.isFinite(c.max)) value = Math.max(c.min, Math.min(c.max, value));
             dsp.setParamValue(path, (float) value);
         }
 

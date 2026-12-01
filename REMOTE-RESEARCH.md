@@ -142,6 +142,32 @@ and execute `/tmp/remote-pad-contract`.
 Android Local + Remote currently accepts output-only DSPs. Its existing local
 play entry handles microphone instruments.
 
+### Android Remote Only on the original SHCUI
+
+Export and publish the same prepared DSP. Open the app, double-tap
+**Settings**, and choose **Remote → Remote Only**. Paste the complete HTTPS
+link or scan the pairing code in the dialog. After the host revision and
+control layout are verified, the app stops its local audio and keeps its
+original tabs and controls. Gestures go to the host. Host parameter values
+and meters refresh the original SHCUI. **Remote → Disconnect Remote**
+returns to local performance and restores the local parameter values.
+
+Choose **Remote Only · Other instrument** to play a host instrument with a
+different revision or layout. That entry opens the existing host-driven
+panel. Exports without a revision stamp continue to offer that panel under
+**Remote Only**.
+
+On Huawei Android 10, a generated MotionLab project paired from Settings
+with a Desktop Server and a Faust WASM DSP receiving OSC. A native Gain
+step updated the host to 0.51. Hold reached the host as 1 then 0, and
+Level peaked near 0.0196 and returned to zero. Switching to Home while
+holding also released the host gate. The enabled accelerometer sent the
+assigned Left-axis values. Android AudioFlinger showed the local audio
+track active before pairing, paused while paired and holding, and active
+again after disconnect. The same local Gain returned to 0.5000. This
+automation used the pasted link and read the audio-track and host DSP
+state. Camera pairing and speaker listening use separate acceptance steps.
+
 ### Grouped accelerometer and OSC
 
 On the Desktop host, enable **Assign groups** and **Assign motion by group**.

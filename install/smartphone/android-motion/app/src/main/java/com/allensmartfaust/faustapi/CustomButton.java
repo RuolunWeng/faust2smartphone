@@ -18,11 +18,12 @@ import java.util.ArrayList;
 
 public class CustomButton extends View {
     interface ParameterGesture { void write(String path, float value); }
-    ParameterGesture remoteGesture;
+    ParameterGesture parameterGesture;
+    java.util.function.BooleanSupplier performanceActive;
 
     private void writeGesture(String path, float value) {
-        dspFaust.setParamValue(path, value);
-        if (remoteGesture != null) remoteGesture.write(path, value);
+        if (parameterGesture != null) parameterGesture.write(path, value);
+        else dspFaust.setParamValue(path, value);
     }
     interface DoubleAction { void accept(double value); }
     interface IntAction { void accept(int value); }
@@ -773,7 +774,8 @@ public class CustomButton extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (dspFaust == null || dspFaust != MainActivity.dspFaust || !dspFaust.isRunning()
+        if (dspFaust == null || dspFaust != MainActivity.dspFaust
+                || !(performanceActive == null ? dspFaust.isRunning() : performanceActive.getAsBoolean())
                 || customButtonType.endsWith("bargraph")) return false;
         if (knobStyle) return knobTouch(event);
         if (menuStyle != null) {

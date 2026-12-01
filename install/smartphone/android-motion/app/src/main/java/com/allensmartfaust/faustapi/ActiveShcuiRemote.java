@@ -18,5 +18,7 @@ interface ActiveShcuiRemote {
     void close();
     void write(String path, float value);
     void acceleration(float x, float y, float z);
+    boolean remoteOnly();
+    Float value(String path);
     Float meter(String path);
 }

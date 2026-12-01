@@ -108,8 +108,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     private final Runnable refreshShcui = new Runnable() {
         @Override public void run() {
             if (!foreground) return;
-            if (dspFaust != null && dspFaust.isRunning() && !settingsOpen) {
-                updateGUI();
+            if (shcuiAvailable() && !settingsOpen) {
+                if (dspFaust.isRunning()) updateGUI();
                 if (shcuiControls != null) shcuiControls.refresh();
             }
             shcuiHandler.postDelayed(this, 33);
@@ -759,7 +759,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                             Color.argb(values[7], values[4], values[5], values[6]), initValues);
 
                     touchUI.shcuiTab = tabViewName;
-                    touchUI.remoteGesture = MainActivity.this::remoteGesture;
+                    touchUI.parameterGesture = MainActivity.this::writeShcui;
+                    touchUI.performanceActive = MainActivity.this::shcuiAvailable;
                     touchUI.setCounterTipListener(message -> {
                         if (tabViewName.equals(touchUItabView.getSelectedTab())) tips.setText(message);
                     });
@@ -1177,12 +1178,14 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     }
 
     public void onSensorChanged(SensorEvent event) {
-        if (!foreground || settingsOpen || dspFaust == null || !dspFaust.isRunning()
-                || dspFaustMotion == null || !dspFaustMotion.isRunning()) return;
+        if (!foreground || settingsOpen || !shcuiAvailable()) return;
         float[] v = event.values;
+        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER && activeRemote != null) {
+            activeRemote.acceleration(v[0], v[1], v[2]);
+        }
+        if (!dspFaust.isRunning() || dspFaustMotion == null || !dspFaustMotion.isRunning()) return;
         switch (event.sensor.getType()) {
             case Sensor.TYPE_ACCELEROMETER:
-                if (activeRemote != null) activeRemote.acceleration(v[0], v[1], v[2]);
                 for (int axis = 0; axis < 3; axis++) {
                     dspFaust.propagateAcc(axis, -v[axis]);
                     dspFaustMotion.propagateAcc(axis, -v[axis]);
@@ -1253,8 +1256,9 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     }
 
     private void resumeSensors() {
-        if (!foreground || settingsOpen || sensorManager == null || dspFaust == null || !dspFaust.isRunning()) return;
+        if (!foreground || settingsOpen || sensorManager == null || !shcuiAvailable()) return;
         registerSensor(Sensor.TYPE_ACCELEROMETER);
+        if (remoteOnly()) return;
         registerSensor(Sensor.TYPE_GYROSCOPE);
         registerSensor(Sensor.TYPE_ROTATION_VECTOR);
         haveLinearSensor = registerSensor(Sensor.TYPE_LINEAR_ACCELERATION);
@@ -1492,18 +1496,50 @@ private void resetParams() {
         if (activeRemote != null) activeRemote.activityResult(request, result, data);
     }
 
-    void remoteGesture(String path, float value) {
+    boolean shcuiAvailable() {
+        return dspFaust != null && (dspFaust.isRunning() || remoteOnly());
+    }
+
+    private boolean remoteOnly() {
+        return activeRemote != null && activeRemote.remoteOnly();
+    }
+
+    void writeShcui(String path, float value) {
+        if (!remoteOnly()) dspFaust.setParamValue(path, value);
         if (activeRemote != null) activeRemote.write(path, value);
     }
 
-    float remoteMeter(String path, float localValue) {
-        if (activeRemote == null) return localValue;
-        Float reading = activeRemote.meter(path);
-        return reading == null ? localValue : reading;
+    float readShcui(String path, boolean meter) {
+        Float remote = activeRemote == null ? null : meter ? activeRemote.meter(path) : activeRemote.value(path);
+        if (remote != null) return remote;
+        if (meter && remoteOnly()) return dspFaust.getParamMin(path);
+        return dspFaust.getParamValue(path);
+    }
+
+    void prepareRemoteOnly() {
+        releaseScreenTouch();
+        if (shcuiControls != null) {
+            shcuiControls.setActive(false);
+            shcuiControls.setActive(true);
+        }
+        saveFaustParams();
+        dspFaust.stop();
+        dspFaustMotion.stop();
+        if (sensorManager != null) sensorManager.unregisterListener(mSensorListener);
+        haveRotation = false;
+    }
+
+    void remoteOnlyReady() {
+        resumeSensors();
+    }
+
+    void resumeLocalAfterRemote() {
+        if (sensorManager != null) sensorManager.unregisterListener(mSensorListener);
+        resumePerformance();
     }
 
     private void resumePerformance() {
-        if (foreground && permissionToRecordAccepted) {
+        if (foreground && permissionToRecordAccepted && !remoteOnly()) {
 
         if (!dspFaustMotion.isRunning()) {
 
