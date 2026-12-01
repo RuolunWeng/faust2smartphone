@@ -12,6 +12,24 @@ For an existing project,
 in a separate output directory if you want to keep your existing project.
 Check that `faust2smartphone -help` lists `-remoteonly` before exporting.
 
+## Terminal delivery target
+
+From one user-authored DSP, the complete terminal workflow must generate
+and build both an editable iOS Xcode project and an editable Android Gradle
+project. The terminal must also publish the Remote pairing endpoint and
+run and stop the Relay server without requiring SHCdyna Desktop.
+
+The user chooses an output directory and keeps the desktop host source
+there, either as a Max patch and its source files or as a runnable general
+host project. It must be possible to stop the room, modify the host,
+restart it with a fresh pairing link, and verify the change from iOS and
+Android. Reopening or republishing must preserve saved host edits.
+Document the Faust addresses, controls, meter feedback, and when a change
+to the instrument requires regenerating the mobile projects.
+
+The current branches validate native exports and pairing separately. The
+integrated terminal workflow and the edit/restart test are delivery gates.
+
 ## Pair and play
 
 - Start an upstream-compatible Faust Relay host with HTTPS and a certificate
@@ -120,6 +138,8 @@ sample.
 
 ## Next implementation
 
+- Integrate the terminal build and publish workflow with an editable host
+  export that can be restarted in place.
 - Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
   pressed. The Remote Only automation covers pressing Home after releasing Hold.
 - Extend the Android session beyond the output-only DSPs used for the first
