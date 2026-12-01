@@ -450,7 +450,7 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 					-c 'Delete :UIMainStoryboardFile~ipad' \
 					-c 'Add :SHCRemoteOnlyEnabled bool true' \
 					-c 'Add :NSCameraUsageDescription string Scan a Faust Remote pairing QR code.' \
-					-c 'Add :NSLocalNetworkUsageDescription string Connect to a Faust Remote host on your local network.' \
+					-c 'Set :NSLocalNetworkUsageDescription Connect to a Faust Remote host or exchange OSC messages on your local network.' \
 					"$plist"
 			fi
 			cp -r $FAUSTLIB/osclib/faust $BUILDDIR/osclib
