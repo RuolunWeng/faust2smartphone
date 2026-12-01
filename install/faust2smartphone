@@ -10,7 +10,7 @@
 # Editable workstation hosts have their own lockfile and terminal entry point.
 if [ "${1:-}" = "-remotehost" ]; then
 	if [ "$#" -lt 3 ]; then
-		echo "Usage: faust2smartphone -remotehost create TOOLS_DIRECTORY --dsp FILE --project NEW_DIRECTORY" >&2
+		echo "Usage: faust2smartphone -remotehost create TOOLS_DIRECTORY [--kind server|max] --dsp FILE --project NEW_DIRECTORY" >&2
 		echo "       faust2smartphone -remotehost run PROJECT_DIRECTORY [session options]" >&2
 		exit 2
 	fi
@@ -66,7 +66,7 @@ echoHelp ()
 	echo "Option: -ios for Xcode simple project"
 	echo "Option: -iosmotion for Xcode project for SHC"
 	echo "Option: -remoteonly adds the native Remote Only launcher to -iosmotion or -androidmotion"
-	echo "Option: -remotehost create|run saves or runs an editable Remote Server project"
+	echo "Option: -remotehost create|run saves or runs an editable Remote Server or Max project"
 	echo "Option: -iosplugin for Xcode project with faust plugin"
 	echo "Option: -android for Android Studio simple project"
 	echo "Option: -androidmotion for Android Studio project for SHC"

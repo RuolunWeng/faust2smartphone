@@ -51,6 +51,11 @@ as the tools directory during export. The saved project has its own lockfile
 and publisher. For LAN pairing pass `--host`, `--port`, `--cert` and
 `--key` to `run`. See the exported README for the backend contract.
 
+Add `--kind max` to `-remotehost create` for a direct Max project. Edit the
+saved `SHCdyna-Remote.maxpat`. When running it, open the temporary patch
+printed by Terminal and enable MSP. Ctrl-C closes the published room. The
+next run creates a fresh link from the edited patch.
+
 ## Pair and play
 
 - Start an upstream-compatible Faust Relay host with HTTPS and a certificate
