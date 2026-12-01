@@ -53,6 +53,7 @@ public struct RemoteControl: Sendable, Identifiable {
     let parent: Int
     let remoteEnabled: Bool
     let accelerationAxis: Int?
+    let motionMapped: Bool
     public var id: String { address }
     public var isMeter: Bool { ["hbargraph", "vbargraph"].contains(type) }
 
@@ -97,7 +98,8 @@ public struct RemoteDescriptor: Sendable {
                         shcui: node.meta?.compactMap { $0["SHCUI"] }.first, group: group,
                         parent: parent, remoteEnabled: !(node.meta ?? []).contains {
                             $0["remote"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "off"
-                        }, accelerationAxis: Self.accelerationAxis(of: node)
+                        }, accelerationAxis: Self.accelerationAxis(of: node),
+                        motionMapped: (node.meta ?? []).contains { $0["acc"] != nil || $0["gyr"] != nil || $0["motion"] != nil }
                     ))
                 }
             }
@@ -133,6 +135,8 @@ public struct RemoteDescriptor: Sendable {
                 expected.padLayout == item.padLayout &&
                 padAxes(for: expected, allowCheckbox: true) != nil && other.padAxes(for: item) != nil
             return (item.type == expected.type || legacyPad) && item.group == expected.group &&
+                item.remoteEnabled == expected.remoteEnabled && item.motionMapped == expected.motionMapped &&
+                item.accelerationAxis == expected.accelerationAxis &&
                 matches(item.minimum, expected.minimum) && matches(item.maximum, expected.maximum) &&
                 matches(item.step, expected.step)
         }
