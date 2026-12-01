@@ -6,6 +6,7 @@ import com.allensmartfaust.faustapi.CustomTabView;
 
 import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -1666,6 +1667,16 @@ private void resetParams() {
                 }
             }
         });
+        Intent remote = new Intent().setClassName(getPackageName(), getPackageName() + ".RemoteOnlyLauncher");
+        if (remote.resolveActivity(getPackageManager()) != null) {
+            Button remoteButton = new Button(this);
+            remoteButton.setText("Remote");
+            remoteButton.setOnClickListener(view -> {
+                closeBtn.performClick();
+                startActivity(remote);
+            });
+            topBar.addView(remoteButton);
+        }
         topBar.addView(closeBtn);
         container.addView(topBar);
 

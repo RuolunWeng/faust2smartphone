@@ -65,7 +65,7 @@ echoHelp ()
 	echo "===================================="
 	echo "Option: -ios for Xcode simple project"
 	echo "Option: -iosmotion for Xcode project for SHC"
-	echo "Option: -remoteonly adds the native Remote Only launcher to -iosmotion or -androidmotion"
+	echo "Option: -remoteonly enables Remote in Settings for -iosmotion or -androidmotion"
 	echo "Option: -remotehost create|run saves or runs an editable Remote Server or Max project"
 	echo "Option: -iosplugin for Xcode project with faust plugin"
 	echo "Option: -android for Android Studio simple project"
@@ -464,8 +464,6 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 			if [ "$REMOTEONLY" -eq 1 ]; then
 				plist="$APPFOLDER/Info.plist"
 				/usr/libexec/PlistBuddy \
-					-c 'Delete :UIMainStoryboardFile' \
-					-c 'Delete :UIMainStoryboardFile~ipad' \
 					-c 'Add :SHCRemoteOnlyEnabled bool true' \
 					-c 'Add :NSCameraUsageDescription string Scan a Faust Remote pairing QR code.' \
 					-c 'Set :NSLocalNetworkUsageDescription Connect to a Faust Remote host or exchange OSC messages on your local network.' \

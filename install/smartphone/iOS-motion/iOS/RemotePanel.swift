@@ -8,6 +8,31 @@ final class StandaloneLauncher: UIViewController {
         UINavigationController(rootViewController: StandaloneLauncher())
     }
 
+    @objc(presentSettingsFrom:onOpen:onClose:)
+    static func presentSettings(from presenter: UIViewController,
+                                onOpen: @escaping () -> Void, onClose: @escaping () -> Void) {
+        let choices = UIAlertController(title: "Remote", message: nil, preferredStyle: .alert)
+        func addMode(_ title: String, revision: String?) {
+            choices.addAction(UIAlertAction(title: title, style: .default) { [weak presenter] _ in
+                guard let presenter else { return }
+                onOpen()
+                let panel = RemotePanel(localRevision: revision)
+                panel.onClose = onClose
+                panel.navigationItem.leftBarButtonItem = UIBarButtonItem(
+                    barButtonSystemItem: .done, target: panel, action: #selector(RemotePanel.dismissSettings))
+                let navigation = UINavigationController(rootViewController: panel)
+                navigation.modalPresentationStyle = .fullScreen
+                presenter.present(navigation, animated: true)
+            })
+        }
+        addMode("Remote Only", revision: nil)
+        if let revision = Bundle.main.object(forInfoDictionaryKey: "SHCInstrumentRevision") as? String {
+            addMode("Local + Remote", revision: revision)
+        }
+        choices.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        presenter.present(choices, animated: true)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Play"
@@ -55,6 +80,13 @@ final class StandaloneLauncher: UIViewController {
 }
 
 private final class RemotePanel: UIViewController {
+    var onClose: (() -> Void)?
+
+    @objc func dismissSettings() {
+        disconnect()
+        dismiss(animated: true, completion: onClose)
+        onClose = nil
+    }
     private let localRevision: String?
     private let localMeter = UILabel()
     private var audio: SHCLocalInstrument?

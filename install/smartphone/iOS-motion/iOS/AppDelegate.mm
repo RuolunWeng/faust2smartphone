@@ -17,7 +17,8 @@
 
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    if ([[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHCRemoteOnlyEnabled"] isEqual:@YES]) {
+    if (!self.window && [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHCRemoteOnlyEnabled"] isEqual:@YES] &&
+        ![[NSBundle mainBundle] objectForInfoDictionaryKey:@"UIMainStoryboardFile"]) {
         UIWindow *window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
         window.rootViewController = [SHCStandaloneLauncher makeRoot];
         self.window = window;

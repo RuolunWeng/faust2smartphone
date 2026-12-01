@@ -7,6 +7,7 @@
 //
 
 #import "ViewController.h"
+#import "SHCStandalone-Swift.h"
 #include "SHCControlGeometry.h"
 #include "SHCNumericValue.h"
 #include "SHCMotionPose.h"
@@ -29,6 +30,7 @@
     BOOL _initializingDSP;
     BOOL _dspReady;
     BOOL _audioReady;
+    BOOL _remoteSettingsOpen;
     BOOL _audioInterrupted;
     BOOL _requestedOSCLocalNetwork;
     NSUInteger _audioRequest;
@@ -508,6 +510,14 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 //    self.myCustomSettingView.paramArray2 = self._motionAudioParamArray;// [self._motionAudioParamArray copy];
     
     [self.view addSubview:self.myCustomSettingView];
+    if ([[[NSBundle mainBundle] objectForInfoDictionaryKey:@"SHCRemoteOnlyEnabled"] isEqual:@YES]) {
+        UIButton *remote = [UIButton buttonWithType:UIButtonTypeSystem];
+        remote.frame = CGRectMake(CGRectGetMidX(self.myCustomSettingView.bounds) - 45, 8, 90, 34);
+        remote.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+        [remote setTitle:@"Remote" forState:UIControlStateNormal];
+        [remote addTarget:self action:@selector(openRemoteSettings) forControlEvents:UIControlEventTouchUpInside];
+        [self.myCustomSettingView addSubview:remote];
+    }
     self.myCustomSettingView.delegate = self;
     self.myCustomSettingView.pickerView1.delegate = self;
     self.myCustomSettingView.pickerView1.dataSource = self;
@@ -536,6 +546,20 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         self.myCustomSettingView.noParamLabel2.hidden = NO;
     }
     
+}
+
+- (void)openRemoteSettings {
+    [SHCStandaloneLauncher presentSettingsFrom:self onOpen:^{
+        _remoteSettingsOpen = YES;
+        [self.myCustomSettingView removeFromSuperview];
+        self.myCustomSettingView = nil;
+        [self requestAudio:NO];
+    } onClose:^{
+        _remoteSettingsOpen = NO;
+        if (!_audioInterrupted && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            [self requestAudio:YES];
+        }
+    }];
 }
 
 - (BOOL) connectedToInternet
@@ -1143,6 +1167,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)requestAudio:(BOOL)start {
     if (!_dspReady) return;
+    if (start && _remoteSettingsOpen) return;
     if (!start) {
         [self appResignedActive:nil];
         _audioReady = NO;
