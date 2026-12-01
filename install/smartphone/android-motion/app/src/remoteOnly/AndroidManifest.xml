@@ -30,8 +30,6 @@
         </activity>
         <activity android:name=".RemoteOnlyActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize"/>
-        <activity android:name=".RemoteOnlyLauncher" android:exported="false"
-            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" />
     </application>
 
 </manifest>

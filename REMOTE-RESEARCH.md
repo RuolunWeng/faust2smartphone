@@ -5,8 +5,11 @@ Export from this development branch with `faust2smartphone -iosmotion
 -remoteonly instrument.dsp`. Fresh exports open the existing SHCUI
 performance screen. Tap **Setting → Remote** to choose **Remote Only**
 or **Local + Remote** if the generated app has a prepared instrument revision.
-Pairing opens the native session panel. Closing it returns to the original
-instrument screen. The Android Remote export requires Android 7.0 or later.
+In Android **Local + Remote**, the pairing dialog closes and the existing
+performance screen drives the matched phone DSP and Relay host. Host meters
+appear on the original SHCUI bargraphs. Reopen Settings to disconnect.
+Android Remote Only and the iOS modes still open their session panel.
+The Android Remote export requires Android 7.0 or later.
 For an existing project,
 `-reuse` preserves its launch mode. Adding Remote Only requires a fresh export
 in a separate output directory if you want to keep your existing project.
@@ -178,6 +181,14 @@ sample.
   Local + Remote verification.
 
 ## Verification
+
+- The Android active-SHCUI build joined a grouped Server room on a Huawei.
+  The original Left and Right tabs stayed visible after pairing. The
+  original Gain entry displayed the OSC value `0.6250`. Holding the original
+  SHCUI button drove the host DSP bargraph to about `0.019`. Releasing the
+  button returned the Relay gate and the host meter to zero. ADB also
+  pressed Home while the hold was still down, and the host received the
+  release and returned its meter to zero.
 
 - Fresh iOS and Android exports opened the original native SHCUI screen.
   The iPhone SE passed XCUITest for Settings-based pairing, Hold, and return

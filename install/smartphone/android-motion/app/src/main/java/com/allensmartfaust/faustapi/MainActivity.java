@@ -101,6 +101,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     FrameLayout shcuiHost;
     CustomTabView touchUItabView;
     private ShcuiControls shcuiControls;
+    private ActiveShcuiRemote activeRemote;
     private final ArrayList<CustomButton> shcuiButtons = new ArrayList<>();
     private final android.os.Handler shcuiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean foreground;
@@ -675,6 +676,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                 shcuiHost.getViewTreeObserver().removeOnGlobalLayoutListener(this);
 
                 shcuiControls = new ShcuiControls(MainActivity.this, dspFaust);
+                activeRemote = ActiveShcuiRemote.create(MainActivity.this);
                 shcuiControls.setActive(foreground);
                 ShcuiLabelSnapshot labels = ShcuiLabelSnapshot.parse(dspFaust.getJSONUI());
                 touchUItabView = new CustomTabView(shcuiHost.getContext());
@@ -757,6 +759,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                             Color.argb(values[7], values[4], values[5], values[6]), initValues);
 
                     touchUI.shcuiTab = tabViewName;
+                    touchUI.remoteGesture = MainActivity.this::remoteGesture;
                     touchUI.setCounterTipListener(message -> {
                         if (tabViewName.equals(touchUItabView.getSelectedTab())) tips.setText(message);
                     });
@@ -1179,6 +1182,7 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
         float[] v = event.values;
         switch (event.sensor.getType()) {
             case Sensor.TYPE_ACCELEROMETER:
+                if (activeRemote != null) activeRemote.acceleration(v[0], v[1], v[2]);
                 for (int axis = 0; axis < 3; axis++) {
                     dspFaust.propagateAcc(axis, -v[axis]);
                     dspFaustMotion.propagateAcc(axis, -v[axis]);
@@ -1457,6 +1461,7 @@ private void resetParams() {
         shcuiHandler.removeCallbacks(refreshShcui);
         if (shcuiControls != null) shcuiControls.setActive(false);
         releaseScreenTouch();
+        if (activeRemote != null) activeRemote.close();
         if (sensorManager != null) sensorManager.unregisterListener(mSensorListener);
         haveRotation = false;
         super.onPause();
@@ -1479,6 +1484,22 @@ private void resetParams() {
         if (shcuiControls != null) shcuiControls.setActive(true);
         shcuiHandler.post(refreshShcui);
         resumePerformance();
+        if (activeRemote != null) activeRemote.resume();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (activeRemote != null) activeRemote.activityResult(request, result, data);
+    }
+
+    void remoteGesture(String path, float value) {
+        if (activeRemote != null) activeRemote.write(path, value);
+    }
+
+    float remoteMeter(String path, float localValue) {
+        if (activeRemote == null) return localValue;
+        Float reading = activeRemote.meter(path);
+        return reading == null ? localValue : reading;
     }
 
     private void resumePerformance() {
@@ -1667,13 +1688,12 @@ private void resetParams() {
                 }
             }
         });
-        Intent remote = new Intent().setClassName(getPackageName(), getPackageName() + ".RemoteOnlyLauncher");
-        if (remote.resolveActivity(getPackageManager()) != null) {
+        if (activeRemote != null) {
             Button remoteButton = new Button(this);
             remoteButton.setText("Remote");
             remoteButton.setOnClickListener(view -> {
                 closeBtn.performClick();
-                startActivity(remote);
+                activeRemote.settings();
             });
             topBar.addView(remoteButton);
         }

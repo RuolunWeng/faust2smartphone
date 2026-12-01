@@ -1,0 +1,262 @@
+package com.allensmartfaust.faustapi;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Toast;
+import com.DspFaust.DspFaust;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** Binds a verified Relay session to the existing Android instrument. */
+public final class ActiveShcuiRelay implements ActiveShcuiRemote {
+    private static final int SCAN = 1854;
+    private final MainActivity activity;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final String revision;
+    private Session active;
+    private boolean scanMotion;
+    private String scannedLink;
+
+    public ActiveShcuiRelay(MainActivity activity) {
+        this.activity = activity;
+        revision = LocalRemoteInstrument.packagedRevision(activity);
+    }
+
+    @Override public void settings() {
+        if (active != null) {
+            new AlertDialog.Builder(activity).setTitle("Remote")
+                    .setItems(new String[]{"Disconnect Remote"}, (d, i) -> close())
+                    .setNegativeButton(android.R.string.cancel, null).show();
+            return;
+        }
+        String[] choices = revision == null ? new String[]{"Remote Only"}
+                : new String[]{"Remote Only", "Local + Remote"};
+        new AlertDialog.Builder(activity).setTitle("Remote")
+                .setItems(choices, (d, i) -> {
+                    if (i == 0) activity.startActivity(new Intent(activity, RemoteOnlyActivity.class));
+                    else pairing();
+                }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void pairing() {
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        EditText link = new EditText(activity);
+        link.setHint("HTTPS pairing link");
+        link.setSingleLine(true);
+        link.setSaveEnabled(false);
+        link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        CheckBox share = new CheckBox(activity);
+        share.setText("Share accelerometer");
+        layout.addView(link);
+        layout.addView(share);
+        new AlertDialog.Builder(activity).setTitle("Local + Remote").setView(layout)
+                .setPositiveButton("Connect", (d, i) -> connect(link.getText().toString(), share.isChecked()))
+                .setNeutralButton("Scan QR", (d, i) -> {
+                    scanMotion = share.isChecked();
+                    activity.startActivityForResult(new Intent(activity, PairingScanActivity.class), SCAN);
+                })
+                .setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    @Override public void activityResult(int request, int result, Intent data) {
+        if (request == SCAN && result == Activity.RESULT_OK && data != null) {
+            scannedLink = data.getStringExtra(PairingScanActivity.EXTRA_PAIRING_LINK);
+        }
+    }
+
+    @Override public void resume() {
+        if (scannedLink == null) return;
+        String link = scannedLink;
+        scannedLink = null;
+        connect(link, scanMotion);
+    }
+
+    private void connect(String link, boolean motion) {
+        DspFaust dsp = MainActivity.dspFaust;
+        if (dsp == null || !dsp.isRunning() || revision == null) return;
+        close();
+        Session next = new Session(dsp, motion);
+        active = next;
+        try {
+            next.relay.connect(link);
+            main.postDelayed(next.timeout, 15_000);
+            main.postDelayed(next.heartbeat, 1_000);
+            report("Connecting");
+        } catch (IllegalArgumentException invalid) {
+            next.fail("Invalid HTTPS pairing link");
+        }
+    }
+
+    @Override public void close() {
+        Session old = active;
+        active = null;
+        if (old == null) return;
+        main.removeCallbacks(old.heartbeat);
+        main.removeCallbacks(old.timeout);
+        old.relay.close();
+    }
+
+    @Override public void write(String path, float value) {
+        Session session = active;
+        if (session != null && session.current() && session.writable.contains(path) &&
+                session.allowed(session.controls.get(path))) session.relay.set(path, value);
+    }
+
+    @Override public Float meter(String path) {
+        return active == null ? null : active.meters.get(path);
+    }
+
+    @Override public void acceleration(float x, float y, float z) {
+        Session session = active;
+        long now = SystemClock.elapsedRealtime();
+        if (session == null || session.axes == 0 || !session.current() || now - session.lastMotion < 34) return;
+        session.lastMotion = now;
+        int axes = session.axes;
+        session.relay.acceleration((axes & 1) == 0 ? 0 : x, (axes & 2) == 0 ? 0 : y, (axes & 4) == 0 ? 0 : z);
+    }
+
+    private void report(String message) {
+        Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private static Set<String> addresses(JSONArray array) throws JSONException {
+        Set<String> result = new HashSet<>();
+        for (int i = 0; i < array.length(); i++) {
+            if (!result.add(array.getString(i))) throw new JSONException("Duplicate address");
+        }
+        return result;
+    }
+
+    private final class Session implements RemoteOnlyRelay.Listener {
+        final RemoteOnlyRelay relay = new RemoteOnlyRelay(this);
+        final DspFaust dsp;
+        final boolean share;
+        final Set<String> writable = new HashSet<>();
+        final Map<String, Float> meters = new HashMap<>();
+        Map<String, LocalRemoteInstrument.Control> controls = new HashMap<>();
+        JSONArray inputs, outputs;
+        String group = "";
+        int axes;
+        long lastMotion;
+        final Runnable timeout = () -> fail("Remote connection timed out");
+        final Runnable heartbeat = new Runnable() {
+            @Override public void run() {
+                if (!current()) return;
+                relay.ping();
+                main.postDelayed(this, 1_000);
+            }
+        };
+
+        Session(DspFaust dsp, boolean share) {
+            this.dsp = dsp;
+            this.share = share;
+        }
+
+        boolean current() { return active == this && MainActivity.dspFaust == dsp && dsp.isRunning(); }
+
+        boolean allowed(LocalRemoteInstrument.Control c) {
+            return c != null && c.remoteEnabled && !c.motionMapped && (group.isEmpty() || group.equals(c.group));
+        }
+
+        @Override public void message(JSONObject frame) {
+            main.post(() -> {
+                if (!current()) return;
+                try {
+                    switch (frame.getString("type")) {
+                        case "welcome": welcome(frame); break;
+                        case "sync":
+                            if (inputs != null) receive(inputs.getString(frame.getInt("i")), frame.getDouble("value"));
+                            break;
+                        case "out":
+                            if (outputs != null) updateMeters(frame.getJSONArray("values"), frame.optJSONArray("i"));
+                            break;
+                    }
+                } catch (JSONException invalid) {
+                    fail("Remote instrument revision or controls differ");
+                }
+            });
+        }
+
+        private void welcome(JSONObject frame) throws JSONException {
+            if (inputs != null) throw new JSONException("Repeated welcome");
+            JSONObject host = new JSONObject(frame.getString("json"));
+            JSONObject local = new JSONObject(dsp.getJSONUI());
+            if (!revision.equals(LocalRemoteInstrument.revision(host)) ||
+                    !revision.equals(LocalRemoteInstrument.revision(new JSONObject(dsp.getJSONMeta()))) ||
+                    local.getInt("inputs") != host.getInt("inputs") || local.getInt("outputs") != host.getInt("outputs")) {
+                throw new JSONException("Different instrument");
+            }
+            controls = LocalRemoteInstrument.controls(host);
+            if (!LocalRemoteInstrument.sameControls(LocalRemoteInstrument.controls(local), controls)) {
+                throw new JSONException("Different controls");
+            }
+            inputs = frame.getJSONArray("inputs");
+            outputs = frame.getJSONArray("outputs");
+            writable.addAll(addresses(inputs));
+            LocalRemoteInstrument.verifyAddresses(controls, writable, addresses(outputs));
+            group = frame.isNull("group") ? "" : frame.getString("group");
+            JSONArray values = frame.getJSONArray("values");
+            if (values.length() != inputs.length()) throw new JSONException("Bad snapshot");
+            updateMeters(frame.getJSONArray("outputValues"), null);
+            double[] initial = new double[inputs.length()];
+            for (int i = 0; i < initial.length; i++) initial[i] = values.getDouble(i);
+            for (int i = 0; i < inputs.length(); i++) {
+                String path = inputs.getString(i);
+                receive(path, initial[i]);
+                LocalRemoteInstrument.Control control = controls.get(path);
+                if (share && "assigned".equals(frame.optString("sensors")) && !group.isEmpty() &&
+                        group.equals(control.group) && control.remoteEnabled && control.accelerationAxis >= 0) {
+                    axes |= 1 << control.accelerationAxis;
+                }
+            }
+            main.removeCallbacks(timeout);
+            report("Local + Remote connected" + (group.isEmpty() ? "" : " · " + group));
+        }
+
+        private void updateMeters(JSONArray values, JSONArray indices) throws JSONException {
+            if (values.length() != (indices == null ? outputs.length() : indices.length())) {
+                throw new JSONException("Bad meters");
+            }
+            for (int i = 0; i < values.length(); i++) {
+                float value = (float) values.getDouble(i);
+                if (Float.isFinite(value)) meters.put(outputs.getString(indices == null ? i : indices.getInt(i)), value);
+            }
+        }
+
+        private void receive(String path, double value) {
+            LocalRemoteInstrument.Control c = controls.get(path);
+            if (!allowed(c) || "button".equals(c.type) || c.padLayout != null ||
+                    !Float.isFinite((float)value)) return;
+            if (path.endsWith("_X") || path.endsWith("_Y")) {
+                LocalRemoteInstrument.Control pad = controls.get(path.substring(0, path.length() - 2));
+                if (pad != null && pad.padLayout != null) return;
+            }
+            if (Double.isFinite(c.min) && Double.isFinite(c.max)) value = Math.max(c.min, Math.min(c.max, value));
+            dsp.setParamValue(path, (float) value);
+        }
+
+        @Override public void disconnected() {
+            main.post(() -> fail("Remote disconnected"));
+        }
+
+        void fail(String message) {
+            if (active != this) return;
+            close();
+            report(message);
+        }
+    }
+}

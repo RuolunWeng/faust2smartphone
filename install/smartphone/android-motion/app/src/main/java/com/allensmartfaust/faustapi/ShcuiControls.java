@@ -93,6 +93,7 @@ final class ShcuiControls {
     private void write(CustomButton button, float value) {
         if (!current(button) || !ShcuiNumberPolicy.isFinite(value)) return;
         dsp.setParamValue(button.pathForButton, value);
+        activity.remoteGesture(button.pathForButton, value);
         refresh(button);
     }
 
@@ -106,6 +107,7 @@ final class ShcuiControls {
         boolean meter = button.customButtonType.endsWith("bargraph");
         String path = button.pathForButton;
         float value = dsp.getParamValue(path);
+        if (meter) value = activity.remoteMeter(path, value);
         if (!ShcuiNumberPolicy.isFinite(value)) return;
         if (button.hasMenuStyle()) button.displayMenuValue(value);
         else if (button.hasRadioStyle()) button.displayRadioValue(value);

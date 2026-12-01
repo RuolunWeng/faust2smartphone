@@ -161,7 +161,7 @@ final class LocalRemoteInstrument {
         }
     }
 
-    private static void verifyAddresses(Map<String, Control> controls, Set<String> inputs, Set<String> outputs)
+    static void verifyAddresses(Map<String, Control> controls, Set<String> inputs, Set<String> outputs)
             throws JSONException {
         for (String path : inputs) {
             Control control = controls.get(path);
@@ -174,7 +174,7 @@ final class LocalRemoteInstrument {
         }
     }
 
-    private static boolean sameControls(Map<String, Control> local, Map<String, Control> remote) {
+    static boolean sameControls(Map<String, Control> local, Map<String, Control> remote) {
         if (!local.keySet().equals(remote.keySet())) return false;
         for (Map.Entry<String, Control> entry : local.entrySet()) {
             String address = entry.getKey();
@@ -211,7 +211,7 @@ final class LocalRemoteInstrument {
     static final class Control {
         final String type, group, padLayout;
         final int parent;
-        final boolean remoteEnabled;
+        final boolean remoteEnabled, motionMapped;
         final int accelerationAxis;
         final double min, max, step;
 
@@ -225,6 +225,7 @@ final class LocalRemoteInstrument {
             boolean enabled = true;
             String layout = null;
             String acc = null;
+            boolean motion = false;
             JSONArray metadata = node.optJSONArray("meta");
             if (metadata != null) {
                 for (int i = 0; i < metadata.length(); i++) {
@@ -232,11 +233,13 @@ final class LocalRemoteInstrument {
                     if (entry.optString("remote").trim().equalsIgnoreCase("off")) enabled = false;
                     if (layout == null && entry.has("SHCUI")) layout = entry.optString("SHCUI");
                     if (acc == null && entry.has("acc")) acc = entry.optString("acc");
+                    if (entry.has("acc") || entry.has("gyr") || entry.has("motion")) motion = true;
                 }
             }
             remoteEnabled = enabled;
             padLayout = padLayout(layout);
             accelerationAxis = accelerationAxis(acc, type);
+            motionMapped = motion;
         }
 
         private static int accelerationAxis(String metadata, String type) {
@@ -268,7 +271,8 @@ final class LocalRemoteInstrument {
         boolean meter() { return type.equals("hbargraph") || type.equals("vbargraph"); }
 
         boolean matchesRangeAndGroup(Control other) {
-            return group.equals(other.group) &&
+            return group.equals(other.group) && remoteEnabled == other.remoteEnabled &&
+                    accelerationAxis == other.accelerationAxis && motionMapped == other.motionMapped &&
                     equal(min, other.min) && equal(max, other.max) && equal(step, other.step);
         }
 

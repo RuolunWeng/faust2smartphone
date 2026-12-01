@@ -17,6 +17,13 @@ import androidx.core.graphics.ColorUtils;
 import java.util.ArrayList;
 
 public class CustomButton extends View {
+    interface ParameterGesture { void write(String path, float value); }
+    ParameterGesture remoteGesture;
+
+    private void writeGesture(String path, float value) {
+        dspFaust.setParamValue(path, value);
+        if (remoteGesture != null) remoteGesture.write(path, value);
+    }
     interface DoubleAction { void accept(double value); }
     interface IntAction { void accept(int value); }
     interface TipAction { void accept(String message); }
@@ -750,7 +757,7 @@ public class CustomButton extends View {
         touchOwner = -1;
         if (dspFaust == MainActivity.dspFaust && dspFaust != null &&
                 ("button".equals(customButtonType) || "pad".equals(customButtonType))) {
-            dspFaust.setParamValue(pathForButton, 0);
+            writeGesture(pathForButton, 0);
         }
         padPressed = false;
         if ("hslider".equals(customButtonType) || "vslider".equals(customButtonType)) {
@@ -930,7 +937,7 @@ public class CustomButton extends View {
             @Override public void onTouchDown(MotionEvent e, CustomButton b) {}
             @Override public void onTouchUp(MotionEvent e, CustomButton b) {
                 if (dspFaust != null)
-                    dspFaust.setParamValue(pathForButton, selected ? 1 : 0);
+                    writeGesture(pathForButton, selected ? 1 : 0);
             }
             @Override public void onTouchMove(MotionEvent e, CustomButton b) {}
         });
@@ -1038,7 +1045,7 @@ public class CustomButton extends View {
         updateVumeterXButton(normX);
         float scaledX = scaleValue(normX,
                 dspFaust.getParamMin(pathForButton), dspFaust.getParamMax(pathForButton));
-        dspFaust.setParamValue(pathForButton, scaledX);
+        writeGesture(pathForButton, scaledX);
     }
 
     private void applyVerticalSliderTouch(MotionEvent e) {
@@ -1047,7 +1054,7 @@ public class CustomButton extends View {
         updateVumeterYButton(normY);
         float scaledY = scaleValue(normY,
                 dspFaust.getParamMin(pathForButton), dspFaust.getParamMax(pathForButton));
-        dspFaust.setParamValue(pathForButton, scaledY);
+        writeGesture(pathForButton, scaledY);
     }
 
     public void setupPadButton() {
@@ -1061,19 +1068,19 @@ public class CustomButton extends View {
         });
         setOnTouchListener(new OnTouchListener() {
             @Override public void onTouchDown(MotionEvent e, CustomButton b) {
-                if (dspFaust != null) dspFaust.setParamValue(pathForButton, 1);
+                if (dspFaust != null) writeGesture(pathForButton, 1);
             }
             @Override public void onTouchUp(MotionEvent e, CustomButton b) {
-                if (dspFaust != null) dspFaust.setParamValue(pathForButton, 0);
+                if (dspFaust != null) writeGesture(pathForButton, 0);
             }
             @Override public void onTouchMove(MotionEvent e, CustomButton b) {
                 if (dspFaust == null) return;
                 float nx = clampValue(e.getX() / getWidth(), 0, 1);
                 float ny = clampValue(1 - (e.getY() / getHeight()), 0, 1);
                 updatePadButton(nx, ny);
-                dspFaust.setParamValue(pathForButton + "_X",
+                writeGesture(pathForButton + "_X",
                         scaleValue(nx, dspFaust.getParamMin(pathForButton + "_X"), dspFaust.getParamMax(pathForButton + "_X")));
-                dspFaust.setParamValue(pathForButton + "_Y",
+                writeGesture(pathForButton + "_Y",
                         scaleValue(ny, dspFaust.getParamMin(pathForButton + "_Y"), dspFaust.getParamMax(pathForButton + "_Y")));
             }
         });
@@ -1094,10 +1101,10 @@ public class CustomButton extends View {
     public void setupButton() {
         setOnTouchListener(new OnTouchListener() {
             @Override public void onTouchDown(MotionEvent e, CustomButton b) {
-                if (dspFaust != null) dspFaust.setParamValue(pathForButton, 1);
+                if (dspFaust != null) writeGesture(pathForButton, 1);
             }
             @Override public void onTouchUp(MotionEvent e, CustomButton b) {
-                if (dspFaust != null) dspFaust.setParamValue(pathForButton, 0);
+                if (dspFaust != null) writeGesture(pathForButton, 0);
             }
             @Override public void onTouchMove(MotionEvent e, CustomButton b) {}
         });
