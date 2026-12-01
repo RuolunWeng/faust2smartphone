@@ -8,16 +8,16 @@ final class StandaloneLauncher: UIViewController {
         UINavigationController(rootViewController: StandaloneLauncher())
     }
 
-    @objc(presentSettingsFrom:onLocal:onOpen:onClose:)
+    @objc(presentSettingsFrom:onMatchingMode:onOpen:onClose:)
     static func presentSettings(from presenter: UIViewController,
-                                onLocal: @escaping () -> Void,
+                                onMatchingMode: @escaping (Bool) -> Void,
                                 onOpen: @escaping () -> Void, onClose: @escaping () -> Void) {
         let choices = UIAlertController(title: "Remote", message: nil, preferredStyle: .alert)
-        func addMode(_ title: String, revision: String?) {
+        func addOtherInstrument(_ title: String) {
             choices.addAction(UIAlertAction(title: title, style: .default) { [weak presenter] _ in
                 guard let presenter else { return }
                 onOpen()
-                let panel = RemotePanel(localRevision: revision)
+                let panel = RemotePanel()
                 panel.onClose = onClose
                 panel.navigationItem.leftBarButtonItem = UIBarButtonItem(
                     barButtonSystemItem: .done, target: panel, action: #selector(RemotePanel.dismissSettings))
@@ -26,9 +26,12 @@ final class StandaloneLauncher: UIViewController {
                 presenter.present(navigation, animated: true)
             })
         }
-        addMode("Remote Only", revision: nil)
         if Bundle.main.object(forInfoDictionaryKey: "SHCInstrumentRevision") is String {
-            choices.addAction(UIAlertAction(title: "Local + Remote", style: .default) { _ in onLocal() })
+            choices.addAction(UIAlertAction(title: "Remote Only", style: .default) { _ in onMatchingMode(true) })
+            choices.addAction(UIAlertAction(title: "Local + Remote", style: .default) { _ in onMatchingMode(false) })
+            addOtherInstrument("Remote Only · Other instrument")
+        } else {
+            addOtherInstrument("Remote Only")
         }
         choices.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         presenter.present(choices, animated: true)
@@ -83,12 +86,15 @@ final class StandaloneLauncher: UIViewController {
 @objc protocol SHCActiveRelayDelegate: AnyObject {
     func activeRelayApply(_ path: String, value: Double)
     func activeRelayStatus(_ message: String)
+    func activeRelayRemoteOnlyChanged(_ enabled: Bool)
 }
 
 @MainActor @objc(SHCActiveRelay)
 final class ActiveShcuiRelay: NSObject {
     private final class Session {
         let relay = RemoteRelay()
+        let remoteOnly: Bool
+        var values: [String: Double] = [:]
         var scope: RemoteSnapshot?
         var controls: [String: RemoteControl] = [:]
         var meters: [String: Double] = [:]
@@ -98,26 +104,29 @@ final class ActiveShcuiRelay: NSObject {
         var motion: Task<Void, Never>?
         var axes = Set<Int>()
         var lastMotion: TimeInterval = 0
+
+        init(remoteOnly: Bool) { self.remoteOnly = remoteOnly }
     }
 
     @objc weak var delegate: SHCActiveRelayDelegate?
     private var active: Session?
 
     @objc var isOpen: Bool { active != nil }
+    @objc private(set) var sessionStatus: String?
 
-    @objc func pair(from presenter: UIViewController, json: String, metadata: String) {
+    @objc func pair(from presenter: UIViewController, json: String, metadata: String, remoteOnly: Bool) {
         guard let revision = Bundle.main.object(forInfoDictionaryKey: "SHCInstrumentRevision") as? String,
               RemoteDescriptor.instrumentRevision(metadata: metadata) == revision,
               let local = try? RemoteDescriptor(json: json) else {
             delegate?.activeRelayStatus("Instrument revision differs")
             return
         }
-        showPairing(from: presenter, revision: revision, local: local, share: false)
+        showPairing(from: presenter, revision: revision, local: local, remoteOnly: remoteOnly, share: false)
     }
 
     private func showPairing(from presenter: UIViewController, revision: String,
-                             local: RemoteDescriptor, share: Bool) {
-        let prompt = UIAlertController(title: "Local + Remote", message: nil, preferredStyle: .alert)
+                             local: RemoteDescriptor, remoteOnly: Bool, share: Bool) {
+        let prompt = UIAlertController(title: remoteOnly ? "Remote Only" : "Local + Remote", message: nil, preferredStyle: .alert)
         prompt.addTextField {
             $0.placeholder = "HTTPS pairing link"
             $0.isSecureTextEntry = true
@@ -127,18 +136,18 @@ final class ActiveShcuiRelay: NSObject {
         }
         prompt.addAction(UIAlertAction(title: "Share accelerometer: " + (share ? "On" : "Off"), style: .default) {
             [weak self, weak presenter] _ in
-            if let presenter { self?.showPairing(from: presenter, revision: revision, local: local, share: !share) }
+            if let presenter { self?.showPairing(from: presenter, revision: revision, local: local, remoteOnly: remoteOnly, share: !share) }
         })
-        addPairingActions(to: prompt, presenter: presenter, revision: revision, local: local, share: share)
+        addPairingActions(to: prompt, presenter: presenter, revision: revision, local: local, remoteOnly: remoteOnly, share: share)
         presenter.present(prompt, animated: true)
     }
 
     private func addPairingActions(to prompt: UIAlertController, presenter: UIViewController,
-                                   revision: String, local: RemoteDescriptor, share: Bool) {
+                                   revision: String, local: RemoteDescriptor, remoteOnly: Bool, share: Bool) {
         prompt.addAction(UIAlertAction(title: "Connect", style: .default) { [weak self, weak prompt] _ in
             let link = prompt?.textFields?.first?.text ?? ""
             prompt?.textFields?.first?.text = nil
-            self?.connect(link, revision: revision, local: local, share: share)
+            self?.connect(link, revision: revision, local: local, remoteOnly: remoteOnly, share: share)
         })
         prompt.addAction(UIAlertAction(title: "Scan QR", style: .default) { [weak self, weak presenter] _ in
             AVCaptureDevice.requestAccess(for: .video) { granted in
@@ -149,7 +158,7 @@ final class ActiveShcuiRelay: NSObject {
                         return
                     }
                     let scanner = QRReader()
-                    scanner.result = { [weak self] code in self?.connect(code, revision: revision, local: local, share: share) }
+                    scanner.result = { [weak self] code in self?.connect(code, revision: revision, local: local, remoteOnly: remoteOnly, share: share) }
                     presenter.present(UINavigationController(rootViewController: scanner), animated: true)
                 }
             }
@@ -157,14 +166,15 @@ final class ActiveShcuiRelay: NSObject {
         prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
     }
 
-    private func connect(_ link: String, revision: String, local: RemoteDescriptor, share: Bool) {
+    private func connect(_ link: String, revision: String, local: RemoteDescriptor, remoteOnly: Bool, share: Bool) {
         close()
         guard let pairing = try? RemotePairing(link.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             delegate?.activeRelayStatus("Invalid HTTPS pairing link")
             return
         }
-        let next = Session()
+        let next = Session(remoteOnly: remoteOnly)
         active = next
+        sessionStatus = "Connecting…"
         delegate?.activeRelayStatus("Connecting…")
         next.receiver = Task { [weak self, weak next] in
             guard let next else { return }
@@ -175,12 +185,16 @@ final class ActiveShcuiRelay: NSObject {
                     self.end(next, message: "Remote instrument revision or controls differ")
                     return
                 }
+                if next.remoteOnly { self.delegate?.activeRelayRemoteOnlyChanged(true) }
                 next.scope = snapshot
                 next.controls = Dictionary(uniqueKeysWithValues: snapshot.descriptor.controls.map { ($0.address, $0) })
                 next.meters = snapshot.meters
                 if share { next.axes = Set(snapshot.assignedAcceleration.values) }
                 for (path, value) in snapshot.values { self.receive(next, path, value) }
-                self.delegate?.activeRelayStatus("Local + Remote connected" + (snapshot.group.map { " · " + $0 } ?? ""))
+                let mode = next.remoteOnly ? "Remote Only" : "Local + Remote"
+                let status = mode + " connected" + (snapshot.group.map { " · " + $0 } ?? "")
+                self.sessionStatus = status
+                self.delegate?.activeRelayStatus(status)
                 while !Task.isCancelled, self.active === next {
                     switch try await next.relay.nextEvent() {
                     case let .parameter(path, value): self.receive(next, path, value)
@@ -201,12 +215,20 @@ final class ActiveShcuiRelay: NSObject {
     }
 
     private func receive(_ session: Session, _ path: String, _ value: Double) {
-        guard active === session, let control = allowed(session, path), Float(value).isFinite,
-              control.type != "button", control.padLayout == nil else { return }
+        guard active === session, let control = session.controls[path], Float(value).isFinite else { return }
+        let bounded = min(control.maximum ?? value, max(control.minimum ?? value, value))
+        if session.remoteOnly {
+            session.values[path] = bounded
+            return
+        }
+        guard allowed(session, path) != nil, control.type != "button", control.padLayout == nil else { return }
         if path.hasSuffix("_X") || path.hasSuffix("_Y"),
            session.controls[String(path.dropLast(2))]?.padLayout != nil { return }
-        let bounded = min(control.maximum ?? value, max(control.minimum ?? value, value))
         delegate?.activeRelayApply(path, value: bounded)
+    }
+
+    @objc func value(_ path: String) -> NSNumber? {
+        active?.values[path].map { NSNumber(value: $0) }
     }
 
     @objc func meter(_ path: String) -> NSNumber? {
@@ -216,6 +238,7 @@ final class ActiveShcuiRelay: NSObject {
     @objc func gesture(_ path: String, value: Double) {
         guard let session = active, allowed(session, path) != nil, Float(value).isFinite else { return }
         guard session.pending.count < 256 else { end(session, message: "Remote connection could not keep up"); return }
+        if session.remoteOnly { session.values[path] = value }
         session.pending.append((path, value))
         guard session.sender == nil else { return }
         session.sender = Task { [weak self, weak session] in
@@ -253,6 +276,7 @@ final class ActiveShcuiRelay: NSObject {
     private func end(_ session: Session, message: String?) {
         guard active === session else { return }
         active = nil
+        sessionStatus = nil
         session.receiver?.cancel()
         session.sender?.cancel()
         session.motion?.cancel()
@@ -263,6 +287,7 @@ final class ActiveShcuiRelay: NSObject {
             await session.relay.disconnect()
             if allowance != .invalid { app.endBackgroundTask(allowance) }
         }
+        if session.remoteOnly, session.scope != nil { delegate?.activeRelayRemoteOnlyChanged(false) }
         if let message { delegate?.activeRelayStatus(message) }
     }
 }

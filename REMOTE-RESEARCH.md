@@ -64,8 +64,9 @@ next run creates a fresh link from the edited patch.
   trusted by the phone. In **Setting → Remote**, choose **Remote Only** and scan the host's
   QR or paste its HTTPS pairing link. Allow camera access for scanning and local
   network access for a LAN host when iOS prompts.
-- Remote Only runs in a separate screen before the original instrument's audio
-  initialization. It renders the first supported SHCUI page using native
+- With a matching prepared DSP, **Remote Only** uses the original
+  performance screen. For other DSPs, open **Remote Only · Other
+  instrument**. That panel renders the first supported SHCUI page using native
   `CustomButton` controls and the host's coordinates and colors. The supported
   controls include `button`, `nentry`, `hbargraph`, `vbargraph` and
   three-address Pads. In a grouped
@@ -142,15 +143,19 @@ and execute `/tmp/remote-pad-contract`.
 Android Local + Remote currently accepts output-only DSPs. Its existing local
 play entry handles microphone instruments.
 
-### Android Remote Only on the original SHCUI
+### Remote Only on the original SHCUI
 
 Export and publish the same prepared DSP. Open the app, double-tap
-**Settings**, and choose **Remote → Remote Only**. Paste the complete HTTPS
+**Setting** on iOS or **Settings** on Android, and choose **Remote → Remote
+Only**. Paste the complete HTTPS
 link or scan the pairing code in the dialog. After the host revision and
 control layout are verified, the app stops its local audio and keeps its
 original tabs and controls. Gestures go to the host. Host parameter values
-and meters refresh the original SHCUI. **Remote → Disconnect Remote**
+and meters refresh the original SHCUI. Open **Setting** while paired on iOS
+to see the session mode and the assigned group. **Disconnect Remote**
 returns to local performance and restores the local parameter values.
+The iOS cue and counter widgets still use phone-local sequencing and are
+inactive in Remote Only.
 
 Choose **Remote Only · Other instrument** to play a host instrument with a
 different revision or layout. That entry opens the existing host-driven
@@ -176,6 +181,17 @@ track stayed paused in Remote Only and active in Local + Remote. The
 Desktop OSC bridge changed Gain to 0.6250 on the native screen. After
 disconnecting, a direct OSC message to the phone changed local Gain to
 0.7200.
+
+On the iPhone SE (iOS 15.8.8), Xcode 26.3 UI automation joined the
+matching MotionLab Desktop Server session as Left. The native Left and
+Right tabs and Setting remained available. The original Gain control
+sent 0.51, then displayed 0.625 after a host OSC update. Hold sent 1
+then 0. The host DSP meter reached 0.0196 and returned to zero. The lab
+build observed the phone DSP stop on entry and restart on disconnect.
+The original local Gain was still 0.5000 after disconnect. The temporary
+test app prefilled the pairing link. This run checks the audio engine
+state and host DSP samples. Optical scanning and speaker listening use
+separate checks.
 
 ### Grouped accelerometer and OSC
 
@@ -205,11 +221,9 @@ sample.
   export that can be restarted in place. The editable Server backend is
   available through `-remotehost`. The remaining workflow combines project
   generation, native builds, and publishing from the same instrument.
-- Connect Remote settings to the existing mobile SHCUI performance screens.
-  Verify that the Android and iOS exports preserve the original operation
-  and style in local performance, Remote Only, and Local + Remote.
-- Integrate a compiler-compatible Android OSC library into fresh exports and
-  test native OSC traffic while Local + Remote is connected.
+- Retest the original performance screens on both platforms in the same
+  room, with direct Max and a Server that uses an editable OSC backend.
+- Test bidirectional native Android OSC while Local + Remote is connected.
 - Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
   pressed. The Remote Only automation covers pressing Home after releasing Hold.
 - Extend the Android session beyond the output-only DSPs used for the first

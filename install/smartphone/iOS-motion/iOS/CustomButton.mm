@@ -1042,6 +1042,10 @@
     //[self setNeedsDisplay];
 }
 
+- (void)displayRemoteGate:(BOOL)pressed {
+    if (!_legacyTouch && pressed != self.selected) [self displayMomentaryButtonPressed:pressed];
+}
+
 - (void)cancelInput {
     self.knobTouch = nil;
     if (!_legacyTouch) return;

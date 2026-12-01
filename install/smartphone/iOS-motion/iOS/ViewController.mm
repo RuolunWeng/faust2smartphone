@@ -31,6 +31,7 @@
     BOOL _dspReady;
     BOOL _audioReady;
     BOOL _remoteSettingsOpen;
+    BOOL _remoteOnly;
     SHCActiveRelay *_activeRelay;
     BOOL _audioInterrupted;
     BOOL _requestedOSCLocalNetwork;
@@ -194,18 +195,24 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
     });
 }
 
+- (float)shcuiValue:(NSString *)path {
+    NSNumber *remote = _remoteOnly ? [_activeRelay value:path] : nil;
+    return remote ? remote.floatValue : dspFaust->getParamValue(path.UTF8String);
+}
+
+- (void)writeShcuiValue:(float)value path:(NSString *)path {
+    if (!_remoteOnly) dspFaust->setParamValue(path.UTF8String, value);
+    [_activeRelay gesture:path value:value];
+}
+
 - (void)buttonTappedWithPath:(NSString *)path value:(CGFloat)value {
-    // 调用 DSP 相关方法，传递参数
-    CGFloat scaledValue = scaleValue(value, dspFaust->getParamMin([path UTF8String]),
-                                     dspFaust->getParamMax([path UTF8String]));
-    
-    dspFaust->setParamValue([path UTF8String], scaledValue);
-    [_activeRelay gesture:path value:scaledValue];
-    //NSLog(@"Button tapped Up with path: %@", path);
-    
-    // Save Motion UI Preset
-    [[NSUserDefaults standardUserDefaults] setFloat:scaledValue forKey:path];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    CGFloat scaledValue = scaleValue(value, dspFaust->getParamMin(path.UTF8String),
+                                     dspFaust->getParamMax(path.UTF8String));
+    [self writeShcuiValue:scaledValue path:path];
+    if (!_remoteOnly) {
+        [[NSUserDefaults standardUserDefaults] setFloat:scaledValue forKey:path];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+    }
 }
 
 - (void)buttonTappedCue {
@@ -237,6 +244,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 }
 
 - (void)buttonTappedCounter:(NSString *)path tag:(NSInteger)ButtonTag {
+    if (_remoteOnly) return;
     
     [[self.customCounters objectForKey:@(ButtonTag)] increment];
     // 调用 DSP 相关方法，传递参数
@@ -246,6 +254,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 }
 
 - (void)buttonCounterReset:(NSString *)path tag:(NSInteger)ButtonTag {
+    if (_remoteOnly) return;
     
     [[self.customCounters objectForKey:@(ButtonTag)] reset];
     // 调用 DSP 相关方法，传递参数
@@ -290,10 +299,10 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 
 - (void)refreshStyledInput:(CustomButton *)button {
     if (button.enumValues.count) {
-        [button displayEnumValue:dspFaust->getParamValue([button.pathForButton UTF8String])];
+        [button displayEnumValue:[self shcuiValue:button.pathForButton]];
     } else if (button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
         int index = (int)button.tag;
-        float value = dspFaust->getParamValue([button.pathForButton UTF8String]);
+        float value = [self shcuiValue:button.pathForButton];
         const char *unit = dspFaust->getMetadata(index, "unit");
         if (button.usesKnob) [button configureKnobWithValue:scaleBackValue(value,
             dspFaust->getParamMin(index), dspFaust->getParamMax(index))];
@@ -302,7 +311,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 }
 
 - (BOOL)canWriteControl:(CustomButton *)button {
-    return _audioReady && dspFaust &&
+    return (_audioReady || _remoteOnly) && dspFaust &&
         [UIApplication sharedApplication].applicationState == UIApplicationStateActive &&
         [[self.customTabView activePageControls] containsObject:button];
 }
@@ -318,16 +327,14 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
     if (![self canWriteControl:button] || !button.usesKnob || !std::isfinite(value)) return;
     double min = dspFaust->getParamMin((int)button.tag), max = dspFaust->getParamMax((int)button.tag), next;
     if ([self quantizeControl:button value:min + value * (max - min) direction:0 typed:NO result:next]) {
-        dspFaust->setParamValue([button.pathForButton UTF8String], next);
-        [_activeRelay gesture:button.pathForButton value:next];
+        [self writeShcuiValue:next path:button.pathForButton];
         [self refreshStyledInput:button];
     }
 }
 
 - (void)enumButton:(CustomButton *)button optionIndex:(NSInteger)index {
     if (![self canWriteControl:button] || index < 0 || (NSUInteger)index >= button.enumValues.count) return;
-    dspFaust->setParamValue([button.pathForButton UTF8String], [button.enumValues[index] floatValue]);
-    [_activeRelay gesture:button.pathForButton value:[button.enumValues[index] floatValue]];
+    [self writeShcuiValue:[button.enumValues[index] floatValue] path:button.pathForButton];
     [self refreshStyledInput:button];
 }
 
@@ -358,11 +365,10 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 
 - (void)nentryButton:(CustomButton *)button increment:(NSInteger)direction {
     if (![self canWriteControl:button] || self.presentedViewController) return;
-    double current = dspFaust->getParamValue([button.pathForButton UTF8String]), next;
+    double current = [self shcuiValue:button.pathForButton], next;
     if (direction) {
         if ([self quantizeControl:button value:current direction:direction typed:NO result:next]) {
-            dspFaust->setParamValue([button.pathForButton UTF8String], next);
-            [_activeRelay gesture:button.pathForButton value:next];
+            [self writeShcuiValue:next path:button.pathForButton];
             [self refreshStyledInput:button];
         }
         return;
@@ -394,8 +400,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
             double value;
             if ([self canWriteControl:button] &&
                 [self parseEditorText:self.shcuiEditor.textFields.firstObject.text button:button value:value]) {
-                dspFaust->setParamValue([button.pathForButton UTF8String], value);
-                [_activeRelay gesture:button.pathForButton value:value];
+                [self writeShcuiValue:value path:button.pathForButton];
                 [self refreshStyledInput:button];
             }
             [self clearShcuiEditor];
@@ -415,7 +420,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
     for (CustomButton *button in [self.customTabView activePageControls]) {
         if ([button.customButtonType isEqual:@"trigCounter"]) {
             _tips.text = [NSString stringWithFormat:@"Counter_%@: %.2f", button.nameForButton,
-                          dspFaust->getParamValue([button.pathForButton UTF8String])];
+                          [self shcuiValue:button.pathForButton]];
             _tips.hidden = NO;
             return;
         }
@@ -433,8 +438,8 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 - (void)sendValueToVumeter:(CustomButton *)vumeterButton  {
     const char *path = vumeterButton.pathForButton.UTF8String;
     NSNumber *hostMeter = [_activeRelay meter:vumeterButton.pathForButton];
-    float value = hostMeter ? hostMeter.floatValue : dspFaust->getParamValue(path);
     float minimum = dspFaust->getParamMin(path), maximum = dspFaust->getParamMax(path);
+    float value = hostMeter ? hostMeter.floatValue : (_remoteOnly ? minimum : dspFaust->getParamValue(path));
     if (vumeterButton.meterStyle.length) {
         [vumeterButton updateMeterRawValue:value minimum:minimum maximum:maximum];
     } else [vumeterButton updateBargraphWithValue:scaleBackValue(value, minimum, maximum)];
@@ -445,22 +450,24 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
     // current init value scale to 0-1
     NSMutableArray *buttonValues = [NSMutableArray array];
     
-    if (![TouchUIButton.customButtonType isEqualToString:@"pad"]) {
+    if ([TouchUIButton.customButtonType isEqualToString:@"button"]) {
+        [TouchUIButton displayRemoteGate:[self shcuiValue:TouchUIButton.pathForButton] >= 0.5];
+    } else if (![TouchUIButton.customButtonType isEqualToString:@"pad"]) {
         // Fetch the value from your data source
-        CGFloat newValue = scaleBackValue(dspFaust->getParamValue([TouchUIButton.pathForButton UTF8String]), dspFaust->getParamMin([TouchUIButton.pathForButton UTF8String]), dspFaust->getParamMax([TouchUIButton.pathForButton UTF8String]));
+        CGFloat newValue = scaleBackValue([self shcuiValue:TouchUIButton.pathForButton], dspFaust->getParamMin([TouchUIButton.pathForButton UTF8String]), dspFaust->getParamMax([TouchUIButton.pathForButton UTF8String]));
         [buttonValues addObject:@(newValue)];
         [TouchUIButton updateTouchUIWithValue:buttonValues];
     } else {
         
         // Fetch the value from your data source
-        CGFloat padValue = scaleBackValue(dspFaust->getParamValue([TouchUIButton.pathForButton UTF8String]), dspFaust->getParamMin([TouchUIButton.pathForButton UTF8String]), dspFaust->getParamMax([TouchUIButton.pathForButton UTF8String]));
+        CGFloat padValue = scaleBackValue([self shcuiValue:TouchUIButton.pathForButton], dspFaust->getParamMin([TouchUIButton.pathForButton UTF8String]), dspFaust->getParamMax([TouchUIButton.pathForButton UTF8String]));
         [buttonValues addObject:@(padValue)];
         
-        CGFloat padXValue = scaleBackValue(dspFaust->getParamValue([[NSString stringWithFormat:@"%@_X",TouchUIButton.pathForButton] UTF8String]), dspFaust->getParamMin([[NSString stringWithFormat:@"%@_X",TouchUIButton.pathForButton] UTF8String]), dspFaust->getParamMax([[NSString stringWithFormat:@"%@_X",TouchUIButton.pathForButton] UTF8String]));
+        CGFloat padXValue = scaleBackValue([self shcuiValue:[NSString stringWithFormat:@"%@_X",TouchUIButton.pathForButton]], dspFaust->getParamMin([[NSString stringWithFormat:@"%@_X",TouchUIButton.pathForButton] UTF8String]), dspFaust->getParamMax([[NSString stringWithFormat:@"%@_X",TouchUIButton.pathForButton] UTF8String]));
         
         [buttonValues addObject:@(padXValue)];
         
-        CGFloat padYValue = scaleBackValue(dspFaust->getParamValue([[NSString stringWithFormat:@"%@_Y",TouchUIButton.pathForButton] UTF8String]), dspFaust->getParamMin([[NSString stringWithFormat:@"%@_Y",TouchUIButton.pathForButton] UTF8String]), dspFaust->getParamMax([[NSString stringWithFormat:@"%@_Y",TouchUIButton.pathForButton] UTF8String]));
+        CGFloat padYValue = scaleBackValue([self shcuiValue:[NSString stringWithFormat:@"%@_Y",TouchUIButton.pathForButton]], dspFaust->getParamMin([[NSString stringWithFormat:@"%@_Y",TouchUIButton.pathForButton] UTF8String]), dspFaust->getParamMax([[NSString stringWithFormat:@"%@_Y",TouchUIButton.pathForButton] UTF8String]));
         [buttonValues addObject:@(padYValue)];
         
         [TouchUIButton updateTouchUIWithValue:buttonValues];
@@ -480,8 +487,12 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (IBAction)showCustomSetting:(id)sender {
-    if (!_audioReady) return;
+    if (!_audioReady && !_remoteOnly) return;
     [self releasePerformanceTouches];
+    if (_remoteOnly) {
+        [self openRemoteSettings];
+        return;
+    }
 //    if (self.dspFaust->isRunningDsp(self.currentDSP)) {
 //        self.dspFaust->stopDsp(self.currentDSP);
 //    }
@@ -556,7 +567,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)openRemoteSettings {
     if (_activeRelay.isOpen) {
-        UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"Remote" message:nil
+        UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"Remote" message:_activeRelay.sessionStatus
                                                    preferredStyle:UIAlertControllerStyleAlert];
         [choice addAction:[UIAlertAction actionWithTitle:@"Disconnect Remote" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self releasePerformanceTouches];
@@ -568,7 +579,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         [self presentViewController:choice animated:YES completion:nil];
         return;
     }
-    [SHCStandaloneLauncher presentSettingsFrom:self onLocal:^{
+    [SHCStandaloneLauncher presentSettingsFrom:self onMatchingMode:^(BOOL remoteOnly) {
         if (!_audioReady || !dspFaust) return;
         if (!_activeRelay) {
             _activeRelay = [[SHCActiveRelay alloc] init];
@@ -578,7 +589,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         self.myCustomSettingView = nil;
         NSString *json = [NSString stringWithUTF8String:dspFaust->getJSONUI()];
         NSString *metadata = [NSString stringWithUTF8String:dspFaust->getJSONMeta()];
-        if (json && metadata) [_activeRelay pairFrom:self json:json metadata:metadata];
+        if (json && metadata) [_activeRelay pairFrom:self json:json metadata:metadata remoteOnly:remoteOnly];
     } onOpen:^{
         _remoteSettingsOpen = YES;
         [self.myCustomSettingView removeFromSuperview];
@@ -594,6 +605,26 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)activeRelayApply:(NSString *)path value:(double)value {
     if (_audioReady && dspFaust) dspFaust->setParamValue(path.UTF8String, value);
+}
+
+- (void)activeRelayRemoteOnlyChanged:(BOOL)enabled {
+    if (enabled) {
+        [self requestAudio:NO];
+        _remoteOnly = YES;
+    } else {
+        [self appResignedActive:nil];
+        _remoteOnly = NO;
+        for (CustomButton *button in self.customTabView.customButtons) {
+            if (button.enumValues.count || button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
+                [self refreshStyledInput:button];
+            } else if (![button.customButtonType hasSuffix:@"bargraph"]) {
+                [self sendValueToTouchUI:button];
+            }
+        }
+        if (!_audioInterrupted && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+            [self requestAudio:YES];
+        }
+    }
 }
 
 - (void)activeRelayStatus:(NSString *)message {
@@ -1059,8 +1090,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (void)resumeMotionAndGUI {
-    if (!_audioReady || !checkPass || _motionManager) return;
-    [self initFrame];
+    if ((!_audioReady && !_remoteOnly) || !checkPass || _motionManager) return;
+    if (!_remoteOnly) [self initFrame];
     _motionManager = [[CMMotionManager alloc] init];
     NSUInteger generation = ++_motionGeneration;
     NSOperationQueue *queue = [NSOperationQueue mainQueue];
@@ -1071,15 +1102,20 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
     if (manager.accelerometerAvailable)
         [manager startAccelerometerUpdatesToQueue:queue withHandler:^(CMAccelerometerData *data, NSError *error) {
-            if (error || !data || generation != _motionGeneration || !_audioReady) return;
+            if (error || !data || generation != _motionGeneration) return;
             const double values[] = {data.acceleration.x, data.acceleration.y, data.acceleration.z};
             [_activeRelay accelerationWithX:values[0] * ONE_G y:values[1] * ONE_G z:values[2] * ONE_G];
+            if (!_audioReady) return;
             for (int axis = 0; axis < 3; ++axis) if (std::isfinite(values[axis])) {
                 dspFaust->propagateAcc(axis, values[axis] * ONE_G);
                 dspFaustMotion->propagateAcc(axis, values[axis] * ONE_G);
             }
         }];
 
+    if (_remoteOnly) {
+        [self startUpdateGUI];
+        return;
+    }
     if (manager.gyroAvailable)
         [manager startGyroUpdatesToQueue:queue withHandler:^(CMGyroData *data, NSError *error) {
             if (error || !data || generation != _motionGeneration || !_audioReady) return;
@@ -1191,7 +1227,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)appBecameActive:(NSNotification *)notification {
     [self requestOSCLocalNetworkIfNeeded];
-    if (!_audioInterrupted) [self requestAudio:YES];
+    if (_remoteOnly) [self resumeMotionAndGUI];
+    else if (!_audioInterrupted) [self requestAudio:YES];
 }
 
 - (void)audioInterrupted:(NSNotification *)notification {
@@ -1199,6 +1236,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         BOOL began = [notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]
                      == AVAudioSessionInterruptionTypeBegan;
         _audioInterrupted = began;
+        if (began && _remoteOnly) [_activeRelay close];
         [self requestAudio:!began && [UIApplication sharedApplication].applicationState == UIApplicationStateActive
                                     && ([notification.userInfo[AVAudioSessionInterruptionOptionKey] unsignedIntegerValue]
                                         & AVAudioSessionInterruptionOptionShouldResume)];
@@ -1207,7 +1245,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)requestAudio:(BOOL)start {
     if (!_dspReady) return;
-    if (start && _remoteSettingsOpen) return;
+    if (start && (_remoteSettingsOpen || _remoteOnly)) return;
     if (!start) {
         [self appResignedActive:nil];
         _audioReady = NO;
@@ -1228,7 +1266,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (request != _audioRequest) return;
             _audioReady = running && [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
-            if (_audioReady) [self resumeMotionAndGUI];
+            if ((_audioReady || _remoteOnly) && UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
+                [self resumeMotionAndGUI];
         });
     });
 }
@@ -1288,12 +1327,15 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)updateGUI
 {
-    if (!_audioReady) return;
+    if (!_audioReady && !_remoteOnly) return;
     if (stateIsOn) {
-        _tips.text = [NSString stringWithFormat:@"State = %1.f", dspFaust->getParamValue(stateAddress)];
+        NSString *path = [NSString stringWithUTF8String:stateAddress];
+        NSNumber *remote = _remoteOnly ? [_activeRelay meter:path] ?: [_activeRelay value:path] : nil;
+        _tips.text = [NSString stringWithFormat:@"State = %1.f",
+            _remoteOnly ? remote.floatValue : dspFaust->getParamValue(stateAddress)];
     }
     
-    if (setref_compIsOn && dspFaust->getParamValue(setref_compAddress)==1) {
+    if (_audioReady && setref_compIsOn && dspFaust->getParamValue(setref_compAddress)==1) {
         
         if (cnt<2) {
             offset = magnetic;
@@ -1304,7 +1346,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         cnt=1;
     }
     
-    if (setref_rotaIsOn && dspFaust->getParamValue(setref_rotaAddress)==1) {
+    if (_audioReady && setref_rotaIsOn && dspFaust->getParamValue(setref_rotaAddress)==1) {
         if (cnt2<2) {
             [self initFrame];
             NSLog(@"initRotation");
@@ -1323,7 +1365,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     for (CustomButton *button in [self.customTabView activePageControls]) {
         if (button.enumValues.count || button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
             [self refreshStyledInput:button];
-        } else if ((dspFaust->getOSCIsOn() || dspFaust->getMIDIIsOn()) &&
+        } else if ((_remoteOnly || _activeRelay.isOpen || dspFaust->getOSCIsOn() || dspFaust->getMIDIIsOn()) &&
                    ![button.customButtonType hasSuffix:@"bargraph"]) {
             [self sendValueToTouchUI:button];
         }
@@ -1331,33 +1373,38 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 }
 
+- (void)writeScreenValue:(float)value address:(const char *)address {
+    if (_remoteOnly) [_activeRelay gesture:[NSString stringWithUTF8String:address] value:value];
+    else if (_audioReady) dspFaust->setParamValue(address, value);
+}
+
 - (void)sendScreenTouch:(UITouch *)touch {
     CGPoint point = [touch locationInView:self.view];
     CGSize size = self.view.bounds.size;
     if (size.width <= 0 || size.height <= 0) return;
-    if (screenXIsOn) dspFaust->setParamValue(screenXAddress, MIN(MAX(point.x / size.width, 0), 1));
-    if (screenYIsOn) dspFaust->setParamValue(screenYAddress, 1 - MIN(MAX(point.y / (size.height / 2), 0), 1));
+    if (screenXIsOn) [self writeScreenValue:MIN(MAX(point.x / size.width, 0), 1) address:screenXAddress];
+    if (screenYIsOn) [self writeScreenValue:1 - MIN(MAX(point.y / (size.height / 2), 0), 1) address:screenYAddress];
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (!_audioReady || _screenTouch || self.myCustomSettingView.superview ||
+    if ((!_audioReady && !_remoteOnly) || _screenTouch || self.myCustomSettingView.superview ||
         !(touchGateIsOn || screenXIsOn || screenYIsOn || (cueIsOn && !newCueIsOn))) return;
     UITouch *touch = touches.anyObject;
     if ([touch locationInView:self.view].y >= self.view.bounds.size.height / 2) return;
     _screenTouch = [touch retain];
-    if (touchGateIsOn) dspFaust->setParamValue(touchGateAddress, 1);
-    if (cueIsOn && !newCueIsOn) [self counter];
+    if (touchGateIsOn) [self writeScreenValue:1 address:touchGateAddress];
+    if (!_remoteOnly && cueIsOn && !newCueIsOn) [self counter];
     _touch.alpha = 1;
     [self sendScreenTouch:touch];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (_audioReady && _screenTouch && [touches containsObject:_screenTouch]) [self sendScreenTouch:_screenTouch];
+    if ((_audioReady || _remoteOnly) && _screenTouch && [touches containsObject:_screenTouch]) [self sendScreenTouch:_screenTouch];
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     if (!_screenTouch || ![touches containsObject:_screenTouch]) return;
-    if (_audioReady) [self sendScreenTouch:_screenTouch];
+    if (_audioReady || _remoteOnly) [self sendScreenTouch:_screenTouch];
     [self releaseScreenTouch];
 }
 
@@ -1369,11 +1416,12 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     if (!_screenTouch) return;
     [_screenTouch release];
     _screenTouch = nil;
-    if (_audioReady && touchGateIsOn) dspFaust->setParamValue(touchGateAddress, 0);
+    if (touchGateIsOn) [self writeScreenValue:0 address:touchGateAddress];
     _touch.alpha = 0.1;
 }
 
 -(void) counter {
+    if (_remoteOnly) return;
     if (cueIndexNext < 0 || cueIndexNext >= (NSInteger)myCueNumArrary.count ||
         myCueNumArrary.count != myCueTipsArrary.count) return;
     
@@ -1453,6 +1501,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (IBAction)initCue:(id)sender {
+    if (_remoteOnly) return;
     
     if (cueIsOn && myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndex = 0;
@@ -1482,6 +1531,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 
 - (IBAction)nextCue:(id)sender {
+    if (_remoteOnly) return;
     
     if (cueIndexNext + 1 < (NSInteger)myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndexNext++;
@@ -1493,6 +1543,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (IBAction)prevCue:(id)sender {
+    if (_remoteOnly) return;
     
     if (cueIndexNext > 0 && cueIndexNext <= (NSInteger)myCueNumArrary.count && myCueNumArrary.count == myCueTipsArrary.count) {
         cueIndexNext--;
@@ -1825,6 +1876,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 
 - (void)dealloc {
+    _activeRelay.delegate = nil;
     [_activeRelay close];
     [_activeRelay release];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
