@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMotion
 import UIKit
 
 @objc(SHCStandaloneLauncher)
@@ -62,9 +63,16 @@ private final class RemotePanel: UIViewController {
     private var localPeakTime: TimeInterval = 0
     private let status = UILabel()
     private let address = UITextField()
+    private let shareAcceleration = UISwitch()
+    private let motion = CMMotionManager()
+    private var motionTimer: Timer?
+    private var motionWrite: Task<Void, Never>?
+    private var lastMotionReading: TimeInterval?
+    private var assignedAcceleration: [String: Int] = [:]
     private let surface = SHCRemoteSurface(frame: .zero)
     private var relay: RemoteRelay?
     private var receiveTask: Task<Void, Never>?
+    private var joinDeadline: Task<Void, Never>?
     private var lastWrite: Task<Void, Never>?
     private var controls: [String: RemoteControl] = [:]
     private var values: [String: Double] = [:]
@@ -111,7 +119,12 @@ private final class RemotePanel: UIViewController {
         actions.distribution = .fillEqually
         localMeter.isHidden = true
         localMeter.accessibilityIdentifier = "localDSPMeter"
-        let stack = UIStackView(arrangedSubviews: [status, address, actions, localMeter, surface])
+        let motionLabel = UILabel()
+        motionLabel.text = "Share accelerometer"
+        shareAcceleration.accessibilityLabel = motionLabel.text
+        let motionOption = UIStackView(arrangedSubviews: [motionLabel, shareAcceleration])
+        motionOption.spacing = 8
+        let stack = UIStackView(arrangedSubviews: [status, address, motionOption, actions, localMeter, surface])
         stack.axis = .vertical
         stack.spacing = 12
         view.addSubview(stack)
@@ -201,7 +214,10 @@ private final class RemotePanel: UIViewController {
         }
         let client = RemoteRelay()
         relay = client
+        shareAcceleration.isEnabled = false
         status.text = "Connecting… Allow Local Network if iOS asks."
+        setJoinDeadline(seconds: 27, on: client,
+                        message: "Relay connection timed out. Check Local Network access and Wi-Fi.")
         receiveTask = Task { [weak self] in
             do {
                 let snapshot = try await client.connect(pairing)
@@ -226,6 +242,17 @@ private final class RemotePanel: UIViewController {
                     self.status.text = (error as? LocalInstrumentError)?.message ?? self.connectionMessage(error)
                 }
             }
+        }
+    }
+
+    private func setJoinDeadline(seconds: UInt64, on client: RemoteRelay, message: String) {
+        joinDeadline?.cancel()
+        joinDeadline = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) }
+            catch { return }
+            guard let self, self.relay === client else { return }
+            self.disconnect()
+            self.status.text = message
         }
     }
 
@@ -267,9 +294,13 @@ private final class RemotePanel: UIViewController {
     private func activate(_ snapshot: RemoteSnapshot, on client: RemoteRelay) async throws {
         guard let localRevision else {
             install(snapshot, inputs: snapshot.values)
+            startMotion(on: client)
             return
         }
         guard snapshot.descriptor.revision == localRevision else { throw LocalInstrumentError.revision }
+        status.text = "Connected • preparing local instrument…"
+        setJoinDeadline(seconds: 10, on: client,
+                        message: "Connected • local instrument preparation timed out.")
         let engine = SHCLocalInstrument()
         audio = engine
         let (description, metadata): (String?, String?) = await withCheckedContinuation { continuation in
@@ -280,6 +311,9 @@ private final class RemotePanel: UIViewController {
               let local = try? RemoteDescriptor(json: description) else { throw LocalInstrumentError.audio }
         guard RemoteDescriptor.instrumentRevision(metadata: metadata) == localRevision,
               local.matchesControls(snapshot.descriptor) else { throw LocalInstrumentError.revision }
+        status.text = "Connected • starting local audio…"
+        setJoinDeadline(seconds: 10, on: client,
+                        message: "Connected • local audio startup timed out.")
         let inputs: [String: NSNumber]? = await withCheckedContinuation { continuation in
             engine.start(inputs: Array(snapshot.values.keys)) { continuation.resume(returning: $0) }
         }
@@ -287,6 +321,7 @@ private final class RemotePanel: UIViewController {
         guard let inputs else { throw LocalInstrumentError.audio }
         install(snapshot, inputs: inputs.mapValues(\.doubleValue))
         for (path, value) in snapshot.values { receiveParameter(path, value: value) }
+        startMotion(on: client)
         if let path = controls.values.first(where: \.isMeter)?.address {
             localMeter.isHidden = false
             localMeter.text = "Phone DSP level 0.000 · peak 0.000"
@@ -305,6 +340,9 @@ private final class RemotePanel: UIViewController {
     }
 
     private func install(_ snapshot: RemoteSnapshot, inputs: [String: Double]) {
+        joinDeadline?.cancel()
+        joinDeadline = nil
+        assignedAcceleration = snapshot.assignedAcceleration
         status.text = snapshot.group.map { mode + " • " + $0 } ?? mode + " • connected"
         // The first Remote Only export renders one page of native SHCUI controls.
         var page: String?
@@ -353,6 +391,39 @@ private final class RemotePanel: UIViewController {
         if controls.isEmpty { status.text = "Connected • no supported SHCUI controls" }
     }
 
+    private func startMotion(on client: RemoteRelay) {
+        guard shareAcceleration.isOn else { return }
+        let axes = Set(assignedAcceleration.values)
+        let message = status.text ?? mode
+        guard !axes.isEmpty else {
+            status.text = message + " • no assigned accelerometer controls"
+            return
+        }
+        guard motion.isAccelerometerAvailable else {
+            status.text = message + " • accelerometer unavailable"
+            return
+        }
+        status.text = message + " • sharing accelerometer"
+        let interval = 0.034
+        let gravity = 9.81
+        motion.accelerometerUpdateInterval = interval
+        motion.startAccelerometerUpdates()
+        motionTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            guard let self, self.relay === client, self.motionWrite == nil,
+                  let data = self.motion.accelerometerData, self.lastMotionReading != data.timestamp else { return }
+            self.lastMotionReading = data.timestamp
+            let raw = data.acceleration
+            let x = axes.contains(0) ? raw.x * gravity : 0
+            let y = axes.contains(1) ? raw.y * gravity : 0
+            let z = axes.contains(2) ? raw.z * gravity : 0
+            self.motionWrite = Task { [weak self] in
+                guard !Task.isCancelled, self?.relay === client else { return }
+                defer { if self?.relay === client { self?.motionWrite = nil } }
+                try? await client.acceleration(x: x, y: y, z: z)
+            }
+        }
+    }
+
     private func update(_ path: String, value: Double) {
         guard let control = controls[path] else { return }
         values[path] = value
@@ -369,14 +440,21 @@ private final class RemotePanel: UIViewController {
     }
 
     private func receiveParameter(_ path: String, value: Double) {
-        guard let control = controls[path], Float(value).isFinite else { return }
+        guard Float(value).isFinite else { return }
+        if assignedAcceleration[path] != nil {
+            audio?.write(Float(value), address: path)
+            update(path, value: value)
+            return
+        }
+        guard let control = controls[path] else { return }
         // Shared numeric settings follow the host. Remote gates never trigger phone audio.
         if control.type == "nentry", padByPath[path] == nil, values[path] != value { audio?.write(Float(value), address: path) }
         update(path, value: value)
     }
 
     private func send(_ path: String, value: Double) {
-        guard let relay, let control = controls[path], !control.isMeter, Float(value).isFinite else { return }
+        guard let relay, assignedAcceleration[path] == nil,
+              let control = controls[path], !control.isMeter, Float(value).isFinite else { return }
         audio?.write(Float(value), address: path)
         update(path, value: value)
         let previous = lastWrite
@@ -397,8 +475,18 @@ private final class RemotePanel: UIViewController {
         relay = nil
         receiveTask?.cancel()
         receiveTask = nil
+        joinDeadline?.cancel()
+        joinDeadline = nil
         lastWrite?.cancel()
         lastWrite = nil
+        motionTimer?.invalidate()
+        motionTimer = nil
+        motion.stopAccelerometerUpdates()
+        motionWrite?.cancel()
+        motionWrite = nil
+        lastMotionReading = nil
+        assignedAcceleration.removeAll()
+        shareAcceleration.isEnabled = true
         meterTimer?.invalidate()
         meterTimer = nil
         localPeak = 0

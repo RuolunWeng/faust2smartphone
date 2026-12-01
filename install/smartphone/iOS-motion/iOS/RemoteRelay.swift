@@ -54,6 +54,7 @@ public actor RemoteRelay {
     private var inputs: [String] = []
     private var inputIndices: [String: Int] = [:]
     private var outputs: [String] = []
+    private var motionSequence = 0
 
     public init() {
         let configuration = URLSessionConfiguration.ephemeral
@@ -101,7 +102,7 @@ public actor RemoteRelay {
             outputs = output
             startHeartbeat(using: task)
             return RemoteSnapshot(
-                descriptor: descriptor, group: welcome.group,
+                descriptor: descriptor, group: welcome.group, sensors: welcome.sensors,
                 values: Dictionary(uniqueKeysWithValues: zip(input, values)),
                 meters: Dictionary(uniqueKeysWithValues: zip(output, meters))
             )
@@ -116,6 +117,14 @@ public actor RemoteRelay {
         guard let task = socket else { throw RemoteFailure.closed }
         guard let index = inputIndices[address], value.isFinite else { throw RemoteFailure.unknownControl }
         try await send(["type": "param", "i": index, "value": value], to: task)
+    }
+
+    func acceleration(x: Double, y: Double, z: Double) async throws {
+        guard let task = socket else { throw RemoteFailure.closed }
+        guard x.isFinite, y.isFinite, z.isFinite else { return }
+        motionSequence += 1
+        try await send(["type": "acc", "x": x, "y": y, "z": z,
+                        "invert": false, "seq": motionSequence], to: task)
     }
 
     // A single consumer owns the receive loop for this prototype.
@@ -223,6 +232,7 @@ public actor RemoteRelay {
         let mode: String?
         let json: String?
         let group: String?
+        let sensors: String?
         let inputs: [String]?
         let outputs: [String]?
         let values: [Double]?
@@ -232,7 +242,7 @@ public actor RemoteRelay {
         let value: Double?
 
         private enum Key: String, CodingKey {
-            case type, v, mode, json, group, inputs, outputs, values, outputValues, i, value
+            case type, v, mode, json, group, sensors, inputs, outputs, values, outputValues, i, value
         }
 
         init(from decoder: Decoder) throws {
@@ -242,6 +252,7 @@ public actor RemoteRelay {
             mode = try fields.decodeIfPresent(String.self, forKey: .mode)
             json = try fields.decodeIfPresent(String.self, forKey: .json)
             group = try fields.decodeIfPresent(String.self, forKey: .group)
+            sensors = try fields.decodeIfPresent(String.self, forKey: .sensors)
             inputs = try fields.decodeIfPresent([String].self, forKey: .inputs)
             outputs = try fields.decodeIfPresent([String].self, forKey: .outputs)
             values = try fields.decodeIfPresent([Double].self, forKey: .values)

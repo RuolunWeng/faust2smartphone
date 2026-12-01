@@ -112,6 +112,16 @@ final class RemoteOnlyRelay extends WebSocketListener {
         } catch (Exception error) { failed(); }
     }
 
+    void acceleration(double x, double y, double z) {
+        WebSocket active = socket;
+        if (active == null || closed || active.queueSize() > 4096 ||
+                !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) return;
+        try {
+            send(active, new JSONObject().put("type", "acc").put("x", x).put("y", y).put("z", z)
+                    .put("invert", true).put("seq", ++sequence), true);
+        } catch (Exception error) { failed(); }
+    }
+
     void set(String address, double value) {
         if (inputs == null || closed || !Double.isFinite(value)) return;
         try {

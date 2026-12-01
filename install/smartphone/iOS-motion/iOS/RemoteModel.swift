@@ -52,6 +52,7 @@ public struct RemoteControl: Sendable, Identifiable {
     public let group: String?
     let parent: Int
     let remoteEnabled: Bool
+    let accelerationAxis: Int?
     public var id: String { address }
     public var isMeter: Bool { ["hbargraph", "vbargraph"].contains(type) }
 
@@ -96,7 +97,7 @@ public struct RemoteDescriptor: Sendable {
                         shcui: node.meta?.compactMap { $0["SHCUI"] }.first, group: group,
                         parent: parent, remoteEnabled: !(node.meta ?? []).contains {
                             $0["remote"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "off"
-                        }
+                        }, accelerationAxis: Self.accelerationAxis(of: node)
                     ))
                 }
             }
@@ -104,6 +105,14 @@ public struct RemoteDescriptor: Sendable {
         try collect(tree.ui, depth: 0, group: nil, parent: 0)
         controls = result
         byAddress = Dictionary(uniqueKeysWithValues: result.map { ($0.address, $0) })
+    }
+
+    private static func accelerationAxis(of node: Node) -> Int? {
+        guard ["hslider", "vslider", "nentry"].contains(node.type),
+              let metadata = node.meta?.compactMap({ $0["acc"] }).first else { return nil }
+        let fields = metadata.split(whereSeparator: \.isWhitespace)
+        guard fields.count == 5, ["0", "1", "2"].contains(fields[0]) else { return nil }
+        return Int(fields[0])
     }
 
     static func instrumentRevision(metadata: String) -> String? {
@@ -161,8 +170,18 @@ public struct RemoteDescriptor: Sendable {
 public struct RemoteSnapshot: Sendable {
     public let descriptor: RemoteDescriptor
     public let group: String?
+    let sensors: String?
     public let values: [String: Double]
     public let meters: [String: Double]
+
+    var assignedAcceleration: [String: Int] {
+        guard sensors == "assigned", let group, !group.isEmpty else { return [:] }
+        return Dictionary(uniqueKeysWithValues: descriptor.controls.compactMap { control in
+            guard control.group == group, control.remoteEnabled, values[control.address] != nil,
+                  let axis = control.accelerationAxis else { return nil }
+            return (control.address, axis)
+        })
+    }
 }
 
 public enum RemoteEvent: Sendable {

@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -30,6 +34,24 @@ public final class RemoteOnlyActivity extends Activity {
     private TextView localMeter;
     private AlertDialog numberEditor;
     private EditText link;
+    private CheckBox shareAcceleration;
+    private SensorManager sensors;
+    private final Set<String> accelerationPaths = new HashSet<>();
+    private int accelerationAxes;
+    private long lastAcceleration;
+    private boolean sharingMotion;
+    private final SensorEventListener accelerometer = new SensorEventListener() {
+        @Override public void onSensorChanged(SensorEvent event) {
+            if (relay == null || accelerationAxes == 0 || event.timestamp - lastAcceleration < 34_000_000L)
+                return;
+            lastAcceleration = event.timestamp;
+            relay.acceleration((accelerationAxes & 1) == 0 ? 0 : event.values[0],
+                    (accelerationAxes & 2) == 0 ? 0 : event.values[1],
+                    (accelerationAxes & 4) == 0 ? 0 : event.values[2]);
+        }
+
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+    };
     private RemoteOnlyRelay relay;
     private JSONArray inputs;
     private JSONArray outputs;
@@ -78,6 +100,9 @@ public final class RemoteOnlyActivity extends Activity {
         link.setSaveEnabled(false);
         link.setHint("HTTPS pairing link");
         link.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
+        shareAcceleration = new CheckBox(this);
+        shareAcceleration.setText("Share accelerometer");
         controls = new FrameLayout(this) {
             @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
                 super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -86,6 +111,7 @@ public final class RemoteOnlyActivity extends Activity {
         };
         layout.addView(status);
         layout.addView(link);
+        layout.addView(shareAcceleration);
         layout.addView(button("Connect", () -> {
             String text = link.getText().toString();
             link.setText("");
@@ -135,6 +161,7 @@ public final class RemoteOnlyActivity extends Activity {
             }
         });
         relay = client;
+        shareAcceleration.setEnabled(false);
         scope[0] = client;
         try {
             client.connect(text);
@@ -162,12 +189,13 @@ public final class RemoteOnlyActivity extends Activity {
                 Set<String> readable = addresses(outputs);
                 if (!Collections.disjoint(writable, readable)) throw new JSONException("Overlapping addresses");
                 JSONObject description = new JSONObject(frame.getString("json"));
+                boolean assignedMotion = "assigned".equals(frame.optString("sensors"));
                 if (localRevision == null) {
                     Map<String, Double> values = new HashMap<>();
                     for (int i = 0; i < inputs.length(); i++) values.put(inputs.getString(i), snapshot.getDouble(i));
-                    showSession(description, group, writable, readable, values, meters);
+                    showSession(description, group, writable, readable, values, meters, assignedMotion);
                 } else {
-                    startLocal(description, group, writable, readable, snapshot, meters);
+                    startLocal(description, group, writable, readable, snapshot, meters, assignedMotion);
                 }
                 break;
             case "sync":
@@ -183,7 +211,8 @@ public final class RemoteOnlyActivity extends Activity {
     }
 
     private void startLocal(JSONObject description, String group, Set<String> writable,
-                            Set<String> readable, JSONArray snapshot, JSONArray meters) throws JSONException {
+                            Set<String> readable, JSONArray snapshot, JSONArray meters,
+                            boolean assignedMotion) throws JSONException {
         if (!localRevision.equals(LocalRemoteInstrument.revision(description))) {
             failSession(LocalRemoteInstrument.MISMATCH);
             return;
@@ -198,7 +227,7 @@ public final class RemoteOnlyActivity extends Activity {
             @Override public void started(Map<String, Double> values) {
                 if (instrument != pending) return;
                 try {
-                    showSession(description, group, writable, readable, values, meters);
+                    showSession(description, group, writable, readable, values, meters, assignedMotion);
                     for (int i = 0; i < inputs.length(); i++)
                         receiveParameter(inputs.getString(i), snapshot.getDouble(i));
                     pendingParameters.forEach(RemoteOnlyActivity.this::receiveParameter);
@@ -223,15 +252,34 @@ public final class RemoteOnlyActivity extends Activity {
     }
 
     private void showSession(JSONObject description, String group, Set<String> writable, Set<String> readable,
-                             Map<String, Double> snapshot, JSONArray meters) throws JSONException {
+                             Map<String, Double> snapshot, JSONArray meters, boolean assignedMotion) throws JSONException {
         Map<String, LocalRemoteInstrument.Control> controls = LocalRemoteInstrument.controls(description);
+        if (assignedMotion && !group.isEmpty()) {
+            for (String path : writable) {
+                LocalRemoteInstrument.Control control = controls.get(path);
+                if (control == null || !control.remoteEnabled || !group.equals(control.group) ||
+                        control.accelerationAxis < 0) continue;
+                accelerationPaths.add(path);
+                accelerationAxes |= 1 << control.accelerationAxis;
+            }
+        }
         collect(description.getJSONArray("ui"), group, "", 0, new int[]{0}, writable, readable, controls);
         for (Map.Entry<String, Double> value : snapshot.entrySet()) show(value.getKey(), value.getValue());
         updateMeters(meters, null);
         sessionReady = true;
         main.removeCallbacks(handshakeDeadline);
         String mode = localRevision == null ? "Remote Only" : "Local + Remote";
-        status.setText(mode + " · " + (group.isEmpty() ? "connected" : group));
+        String message = mode + " · " + (group.isEmpty() ? "connected" : group);
+        if (shareAcceleration.isChecked()) {
+            if (accelerationAxes == 0) {
+                message += " · no assigned accelerometer controls";
+            } else {
+                Sensor sensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                sharingMotion = sensor != null && sensors.registerListener(accelerometer, sensor, 34_000);
+                message += sharingMotion ? " · sharing accelerometer" : " · accelerometer unavailable";
+            }
+        }
+        status.setText(message);
     }
 
     private void failSession(String message) {
@@ -346,7 +394,7 @@ public final class RemoteOnlyActivity extends Activity {
     }
 
     private void write(String path, double value) {
-        if (relay == null || !Float.isFinite((float)value)) return;
+        if (relay == null || accelerationPaths.contains(path) || !Float.isFinite((float)value)) return;
         if (instrument != null) instrument.write(path, (float)value);
         relay.set(path, value);
         show(path, value);
@@ -354,6 +402,11 @@ public final class RemoteOnlyActivity extends Activity {
 
     private void receiveParameter(String path, double value) {
         if (!Float.isFinite((float)value)) return;
+        if (accelerationPaths.contains(path)) {
+            if (instrument != null) instrument.write(path, (float)value);
+            show(path, value);
+            return;
+        }
         if (padsByPath.containsKey(path)) {
             show(path, value);
             return;
@@ -531,6 +584,12 @@ public final class RemoteOnlyActivity extends Activity {
     }
 
     private void disconnect() {
+        if (sensors != null) sensors.unregisterListener(accelerometer);
+        sharingMotion = false;
+        accelerationAxes = 0;
+        accelerationPaths.clear();
+        lastAcceleration = 0;
+        shareAcceleration.setEnabled(true);
         main.removeCallbacks(heartbeat);
         main.removeCallbacks(handshakeDeadline);
         main.removeCallbacks(meterTick);
@@ -553,6 +612,11 @@ public final class RemoteOnlyActivity extends Activity {
         pendingParameters.clear();
         controls.removeAllViews();
         status.setText(localRevision == null ? "Remote Only · no local audio" : "Local + Remote · pair a matching instrument");
+    }
+
+    @Override protected void onPause() {
+        if (sharingMotion) disconnect();
+        super.onPause();
     }
 
     @Override protected void onStop() {

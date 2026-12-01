@@ -94,8 +94,24 @@ Run the matching regression from this repository with
 and execute `/tmp/remote-pad-contract`.
 
 Android Local + Remote currently accepts output-only DSPs. Its existing local
-play entry handles microphone instruments. Motion routing, OSC coexistence
-and inter-device timing are subsequent validation steps.
+play entry handles microphone instruments.
+
+### Grouped accelerometer and OSC
+
+On the Desktop host, enable **Assign groups** and **Assign motion by group**.
+In the generated app, turn on **Share accelerometer** before scanning or
+connecting. The option also works in **Remote Only**. The app starts sending
+after the host assigns a group with an eligible `[acc:...]` mapping. To test a
+mapping on axis 2, turn the screen from face up to face down. Disconnect or
+leave the app to stop sharing.
+
+The Relay maps the samples and returns the assigned parameter values. In
+Local + Remote, the matching phone DSP uses those values. On a Server
+session with the Desktop OSC bridge, those mapped values also reach the
+OSC backend. Other controls still accept OSC feedback. The normal Motion
+export continues to use its configured native OSC path. The standalone
+Relay experiment shares accelerometer axes. Attitude-angle calibration and
+inter-device timing are separate experiments.
 
 The lab oscillator uses a 5 Hz-smoothed RMS meter so the display represents the
 held level across audio buffers. The audible signal follows the direct path.
@@ -104,12 +120,23 @@ sample.
 
 ## Next implementation
 
-- Extend Local + Remote with a single source for each motion mapping. Forward
-  each mapped parameter only for its authorized group.
+- Validate Motion and Local + Remote audio together on the iPhone SE, including
+  stopping sensor updates and releasing a held gate when the app backgrounds.
 - Extend the Android session beyond the output-only DSPs used for the first
   Local + Remote verification.
 
 ## Verification
+
+- The experiment branch merged the 1.101 Motion/OSC release. The iOS Relay
+  export now updates the existing local-network usage message to cover Relay
+  and OSC. Fresh ordinary Motion exports with `-oscall` built for Android and
+  the iOS simulator. Fresh Remote exports built for Android and iOS.
+- On a Huawei, the generated Local + Remote build sent the assigned Left
+  accelerometer value to the Desktop Server OSC backend. OSC set Gain to
+  `0.625`, which appeared in native SHCUI. The phone DSP meter reached
+  `0.024` during Hold. Pressing Home while still holding the button released
+  the gate and stopped accelerometer events. On the iPhone SE, the same QR
+  joined in Remote Only.
 
 - The installed 1.1 generator matched the tracked `install/faust2smartphone`
   script. It generated an Xcode project from a two-group DSP with a button,

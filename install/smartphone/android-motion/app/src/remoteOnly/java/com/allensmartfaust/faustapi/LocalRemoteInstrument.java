@@ -212,6 +212,7 @@ final class LocalRemoteInstrument {
         final String type, group, padLayout;
         final int parent;
         final boolean remoteEnabled;
+        final int accelerationAxis;
         final double min, max, step;
 
         Control(JSONObject node, String group, int parent) throws JSONException {
@@ -223,16 +224,26 @@ final class LocalRemoteInstrument {
             step = node.optDouble("step");
             boolean enabled = true;
             String layout = null;
+            String acc = null;
             JSONArray metadata = node.optJSONArray("meta");
             if (metadata != null) {
                 for (int i = 0; i < metadata.length(); i++) {
                     JSONObject entry = metadata.getJSONObject(i);
                     if (entry.optString("remote").trim().equalsIgnoreCase("off")) enabled = false;
                     if (layout == null && entry.has("SHCUI")) layout = entry.optString("SHCUI");
+                    if (acc == null && entry.has("acc")) acc = entry.optString("acc");
                 }
             }
             remoteEnabled = enabled;
             padLayout = padLayout(layout);
+            accelerationAxis = accelerationAxis(acc, type);
+        }
+
+        private static int accelerationAxis(String metadata, String type) {
+            if (metadata == null || !Arrays.asList("hslider", "vslider", "nentry").contains(type)) return -1;
+            String[] fields = metadata.trim().split("\\s+");
+            if (fields.length != 5 || !fields[0].matches("[0-2]")) return -1;
+            return fields[0].charAt(0) - '0';
         }
 
         private static String padLayout(String layout) {
