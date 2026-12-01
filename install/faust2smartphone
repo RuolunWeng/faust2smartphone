@@ -68,7 +68,7 @@ echoVersion ()
 	echo "===================================="
 	echo "- faust2smartphone(SHC) -"
 	echo "===================================="
-	echo "-     Version: 1.101      -"
+	echo "-     Version: 1.102      -"
 	echo "_2026.11_ SHCUI V1 and Motion update _"
 	echo "===================================="
 }
@@ -270,50 +270,12 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 				sed -i '' 's,com.allensmartfaust.faustapi,com.'$APPNAME',g' $APPFOLDER/AndroidManifest.xml
 				sed -i '' 's,com.allensmartfaust.faustapi,com.'$APPNAME',g' $APPFOLDER/res/layout/activity_main.xml
 				sed -i '' 's,FaustAPI,'$APPNAME',g' $APPFOLDER/res/values/strings.xml
-				if [[ $OPTIONS = " -oscall" ]]; then
-					echo "osc" > $LOG
-					sed -i '' 's,OSCCTRL=false,OSCCTRL=true,g' $BUILDDIR/app/build.gradle
-					sed -i '' 's,set(OSCCTRL\ false),set(OSCCTRL\ true),g' $BUILDDIR/app/CMakeLists.txt
-				elif [[ $OPTIONS = " -oscalias" ]]; then
-					echo "osc" > $LOG
-					sed -i '' 's,OSCCTRL=false,OSCCTRL=true,g' $BUILDDIR/app/build.gradle
-					sed -i '' 's,set(OSCCTRL\ false),set(OSCCTRL\ true),g' $BUILDDIR/app/CMakeLists.txt
-				else
-					echo "noosc" > $LOG
-				fi
-				if [ "$SOUNDFILE" = "1" ]; then
-					echo "soundfile" > $LOG
-					sed -i '' 's,SOUNDFILE=false,SOUNDFILE=true,g' $BUILDDIR/app/build.gradle
-					sed -i '' 's,set(SOUNDFILE\ false),set(SOUNDFILE\ true),g' $BUILDDIR/app/CMakeLists.txt
-
-				else
-					echo "no soundfile" > $LOG
-				fi
 			else
 				sed -i 's,com.allensmartfaust.faustapi,com.'$APPNAME',g' $BUILDDIR/app/build.gradle
 				sed -i 's,com.allensmartfaust.faustapi,com.'$APPNAME',g' $APPFOLDER/java/com/allensmartfaust/faustapi/*
 				sed -i 's,com.allensmartfaust.faustapi,com.'$APPNAME',g' $APPFOLDER/AndroidManifest.xml
 				sed -i 's,com.allensmartfaust.faustapi,com.'$APPNAME',g' $APPFOLDER/res/layout/activity_main.xml
 				sed -i 's,FaustAPI,'$APPNAME',g' $APPFOLDER/res/values/strings.xml
-				if [[ $OPTIONS = " -oscall" ]]; then
-					echo "osc" > $LOG
-					sed -i '' 's,OSCCTRL=false,OSCCTRL=true,g' $BUILDDIR/app/build.gradle
-					sed -i '' 's,set(OSCCTRL\ false),set(OSCCTRL\ true),g' $BUILDDIR/app/CMakeLists.txt
-				elif [[ $OPTIONS = " -oscalias" ]]; then
-					echo "osc" > $LOG
-					sed -i '' 's,OSCCTRL=false,OSCCTRL=true,g' $BUILDDIR/app/build.gradle
-					sed -i '' 's,set(OSCCTRL\ false),set(OSCCTRL\ true),g' $BUILDDIR/app/CMakeLists.txt
-				else
-					echo "noosc" > $LOG
-				fi
-				if [ "$SOUNDFILE" = "1" ]; then
-					echo "soundfile" > $LOG
-					ed -i '' 's,SOUNDFILE=false,SOUNDFILE=true,g' $BUILDDIR/app/build.gradle
-					sed -i '' 's,set(SOUNDFILE\ false),set(SOUNDFILE\ true),g' $BUILDDIR/app/CMakeLists.txt
-
-				else
-					echo "no soundfile" > $LOG
-				fi
 			fi
 			mv $APPFOLDER/java/com/allensmartfaust/faustapi $APPFOLDER/java/com/allensmartfaust/$APPNAME
 
@@ -434,6 +396,40 @@ if [ $ANDROID -eq 1 ]; then
 	rm -r "$BUILDDIR/dsp-faust"
 
 elif [ $ANDROIDMOTION -eq 1 ]; then
+    ANDROID_MOTION_OSC=false
+    case " $OPTIONS " in
+        *" -oscall "*|*" -oscalias "*)
+            ANDROID_MOTION_OSC=true
+            if [ ! -f "$FAUSTLIB/osclib/faust/src/OSCControler.cpp" ] ||
+               [ ! -f "$FAUSTLIB/osclib/oscpack/ip/posix/UdpSocket.cpp" ] ||
+               [ ! -f "$FAUSTINC/faust/gui/GUI.h" ]; then
+                echo "Android Motion OSC requires Faust's osclib sources and installed headers." >&2
+                exit 1
+            fi
+            mkdir -p "$BUILDDIR/app/osclib/include"
+            cp -RL "$FAUSTLIB/osclib/faust" "$FAUSTLIB/osclib/oscpack" "$BUILDDIR/app/osclib/"
+            cp -RL "$FAUSTINC/faust" "$BUILDDIR/app/osclib/include/"
+            # Faust's older guard uses lowercase android. Defining that macro
+            # breaks NDK availability attributes, so use the compiler's macro.
+            OSC_THREADS="$BUILDDIR/app/osclib/faust/src/threads/pthreads_impl.cpp"
+            sed 's/^#ifndef android$/#ifndef __ANDROID__/' "$OSC_THREADS" > "$OSC_THREADS.tmp"
+            mv "$OSC_THREADS.tmp" "$OSC_THREADS"
+            ;;
+    esac
+    ANDROID_MOTION_SOUNDFILE=false
+    if [ "$SOUNDFILE" = "1" ]; then
+        ANDROID_MOTION_SOUNDFILE=true
+    fi
+    SED_IN_PLACE=(-i)
+    if [ "$(uname)" = "Darwin" ]; then
+        SED_IN_PLACE=(-i '')
+    fi
+    sed "${SED_IN_PLACE[@]}" \
+        -e "s/^def OSCCTRL=.*/def OSCCTRL=$ANDROID_MOTION_OSC/" \
+        -e "s/^def SOUNDFILE=.*/def SOUNDFILE=$ANDROID_MOTION_SOUNDFILE/" "$BUILDDIR/app/build.gradle"
+    sed "${SED_IN_PLACE[@]}" \
+        -e "s/^set(OSCCTRL .*)/set(OSCCTRL $ANDROID_MOTION_OSC)/" \
+        -e "s/^set(SOUNDFILE .*)/set(SOUNDFILE $ANDROID_MOTION_SOUNDFILE)/" "$BUILDDIR/app/CMakeLists.txt"
 	if [ "$SOUNDFILE" = "1" ]; then
 		echo "Adding DSP with soundfile support to the motion support app" > $LOG
 		faust2api_a $OPTIONS -androidmotion -soundfile -nodoc "$FILE" > $LOG

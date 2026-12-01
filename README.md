@@ -16,10 +16,11 @@ faust2smartphone is an actively maintained, long-running research and
 open-source development project. Maintenance follows changes in Faust, iOS,
 Android, native audio APIs, sensor interfaces, and mobile build toolchains.
 
-The current release is **1.101**. It includes SHCUI V1 on Android and iOS
+The current release is **1.102**. It includes SHCUI V1 on Android and iOS
 Motion, with common control, canvas, and motion-reference behavior. The iOS
-Motion template supports iOS 15 and later. This release fixes Motion
-startup crashes and restores OSC control on both platforms.
+Motion template supports iOS 15 and later. This release fixes Android Motion
+builds with `-oscall` and `-oscalias` by compiling OSC from the installed Faust
+sources during the app build.
 
 This is a mixed-license repository: original faust2smartphone code is covered
 by the root BSD 3-Clause License, while Faust/GRAME and other third-party or
@@ -55,7 +56,7 @@ and follow the installation instruction on its [Github](https://github.com/grame
 
 `   sudo make install`
 
-Run `faust2smartphone -v` to verify that the installed version is `1.101`.
+Run `faust2smartphone -v` to verify that the installed version is `1.102`.
 
 
 
@@ -286,8 +287,8 @@ trigsetRef = button("setref_rota[osc:/setRef][SHCUI: Master setRef 50 0 50 25 0 
 
 #### SHCUI V1 styles
 
-faust2smartphone **1.101** generates Android and iOS Motion projects at app
-version **1.101** (build **3**). Both templates support the SHCUI V1 controls
+faust2smartphone **1.102** generates Android and iOS Motion projects at app
+version **1.102** (build **4**). Both templates support the SHCUI V1 controls
 below. The iOS Motion template targets iOS 15 or later.
 
 [SHC_UI.dsp](examples/2_Motion_Mode/SHC_UI.dsp) is the source from SHCdyna's
@@ -299,6 +300,11 @@ a copy of the source in each directory.
 faust2smartphone -androidmotion SHC_UI.dsp
 faust2smartphone -iosmotion SHC_UI.dsp
 ```
+
+Android Motion exports with `-oscall` or `-oscalias` require the Faust
+`osclib` sources and headers. Re-export projects generated before 1.102
+into a fresh directory to pick up the new CMake configuration. The
+`-reuse` option keeps the existing project configuration.
 
 | Metadata | SHCUI control types | Behavior |
 | --- | --- | --- |

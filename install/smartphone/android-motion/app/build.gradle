@@ -14,8 +14,8 @@ android {
         applicationId "com.allensmartfaust.faustapi"
         minSdkVersion 19
         targetSdkVersion 28
-        versionCode 3
-        versionName "1.101"
+        versionCode 4
+        versionName "1.102"
         testInstrumentationRunner "android.support.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
