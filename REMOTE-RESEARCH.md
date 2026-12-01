@@ -120,8 +120,8 @@ sample.
 
 ## Next implementation
 
-- Repeat the standalone iOS hold and sensor lifecycle check when switching to
-  the background while the button is held.
+- Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
+  pressed. The Remote Only automation covers pressing Home after releasing Hold.
 - Extend the Android session beyond the output-only DSPs used for the first
   Local + Remote verification.
 
@@ -141,6 +141,12 @@ sample.
   speaker. After adding a Faust DSP to the Server's OSC backend, the iPhone
   user saw the host Level rise and return to zero. Three Android captures
   showed the same host meter behavior.
+- The iPhone SE (iOS 15.8.8) ran the Remote Only UI lifecycle check through
+  Xcode 26.3. XCUITest joined the HTTPS room, pressed and released Hold, pressed
+  Home, then returned to the app and verified that the session stayed closed.
+  The OSC witness recorded 192 assigned Tilt updates and one Hold `1 → 0`.
+  Huawei was tested while Hold was still pressed, using ADB to press Home
+  during the gesture. The host received Hold `0` and Tilt stopped.
 
 - The installed 1.1 generator matched the tracked `install/faust2smartphone`
   script. It generated an Xcode project from a two-group DSP with a button,
