@@ -7,6 +7,23 @@
 #                                                                   #
 #####################################################################
 
+# Editable workstation hosts have their own lockfile and terminal entry point.
+if [ "${1:-}" = "-remotehost" ]; then
+	if [ "$#" -lt 3 ]; then
+		echo "Usage: faust2smartphone -remotehost create TOOLS_DIRECTORY --dsp FILE --project NEW_DIRECTORY" >&2
+		echo "       faust2smartphone -remotehost run PROJECT_DIRECTORY [session options]" >&2
+		exit 2
+	fi
+	action=$2
+	directory=$3
+	shift 3
+	case "$action" in
+		create) exec node -- "$directory/create-host-project.mjs" "$@" ;;
+		run) exec node -- "$directory/publish.mjs" --project "$directory" "$@" ;;
+		*) echo "Expected -remotehost create or -remotehost run" >&2; exit 2 ;;
+	esac
+fi
+
 . faustpath
 
 # change if you want to get the log of what's happening
@@ -49,6 +66,7 @@ echoHelp ()
 	echo "Option: -ios for Xcode simple project"
 	echo "Option: -iosmotion for Xcode project for SHC"
 	echo "Option: -remoteonly adds the native Remote Only launcher to -iosmotion or -androidmotion"
+	echo "Option: -remotehost create|run saves or runs an editable Remote Server project"
 	echo "Option: -iosplugin for Xcode project with faust plugin"
 	echo "Option: -android for Android Studio simple project"
 	echo "Option: -androidmotion for Android Studio project for SHC"
