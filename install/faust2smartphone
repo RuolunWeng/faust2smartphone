@@ -70,7 +70,7 @@ echoVersion ()
 	echo "===================================="
 	echo "- faust2smartphone(SHC) -"
 	echo "===================================="
-	echo "-     Version: 1.1      -"
+	echo "-     Version: 1.101      -"
 	echo "_2026.11_ SHCUI V1 and Motion update _"
 	echo "===================================="
 }
@@ -505,14 +505,6 @@ elif [ $ANDROIDMOTION -eq 1 ]; then
 	#cp $BUILDDIR/dsp-faust/java/* "$APPFOLDER/java/com/DspFaust"
 	rsync --delete -a $BUILDDIR/dsp-faust/java/* "$APPFOLDER/java/com/DspFaust" > $LOG
 	rm -r "$BUILDDIR/dsp-faust"
-	if [ $CHANGELIB -eq 1 ]; then
-	echo "Updating motion lib for the app" > $LOG
-	faust -i -a $FAUSTLIB/api-allen/motion/DspFaustMotion.cpp -cn mydsp2 "$LIBMOTION" -o "$APPFOLDER/cpp/DspFaustMotion.cpp" > $LOG
-	sed -i '' 's,FaustPolyEngine,FaustPolyMotionEngine,g' "$APPFOLDER/cpp/DspFaustMotion.cpp" > $LOG
-    sed -i '' '/delete reinterpret_cast<FaustPolyMotionEngine*/, /getScreenColor/ d' "$APPFOLDER/cpp/DspFaustMotion.cpp" > $LOG
-	sed -i '' '/__dsp_algebra_api__/, /endif/ d' "$APPFOLDER/cpp/DspFaustMotion.cpp" > $LOG
-	sed -i '' 's,GUI::updateAllGuis();,//GUI::updateAllGuis();,g' "$APPFOLDER/cpp/DspFaustMotion.cpp" > $LOG
-	fi
 
 elif [ $ANDROIDPLUGIN -eq 1 ]; then
 	echo "Adding DSP with motion support to the app" > $LOG
@@ -577,20 +569,52 @@ elif [ $IOSMOTION -eq 1 ]; then
 	rm "dsp-faust.zip"
 	cp $BUILDDIR/dsp-faust/* "$APPFOLDER"
 	rm -r "$BUILDDIR/dsp-faust"
-	if [ $CHANGELIB -eq 1 ]; then
-	echo "Updating motion lib for the app" > $LOG
-	faust -i -a $FAUSTLIB/api-allen/motion/DspFaustMotion.cpp -cn mydsp2 "$LIBMOTION" -o "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-	sed -i '' 's,FaustPolyEngine,FaustPolyMotionEngine,g' "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-	sed -i '' '/delete reinterpret_cast<FaustPolyMotionEngine*/, /getScreenColor/ d' "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-	sed -i '' 's,MidiUI fMidiUI;,//MidiUI fMidiUI;,g' "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-	sed -i '' 's,fFinalDSP->buildUserInterface(&fMidiUI);,//fFinalDSP->buildUserInterface(&fMidiUI);,g' "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-	sed -i '' 's,:fMidiUI(&fMidiHandler),//:fMidiUI(&fMidiHandler),g' "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-    echo "#define TARGET_OS_IPHONE 1" | cat - "$APPFOLDER/DspFaustMotion.cpp" > temp && mv temp "$APPFOLDER/DspFaustMotion.cpp" > $LOG
-	fi
-	if [ "$OSCMOTIONCTRL" = "1" ]; then
-	sed -i '' 's,GUI::updateAllGuis(),'//',g' $APPFOLDER/DspFaust.cpp
-    echo "#define OSCCTRL 1" | cat - "$APPFOLDER/DspFaustMotion.cpp" > temp && mv temp "$APPFOLDER/DspFaustMotion.cpp"
-	fi
+
+fi
+
+if [ "$ANDROIDMOTION" = "1" ] || [ "$IOSMOTION" = "1" ]; then
+    MOTION_DIR="$APPFOLDER"
+    MOTION_DSP=DefaultMotionDSPIOS.h
+    if [ "$ANDROIDMOTION" = "1" ]; then
+        MOTION_DIR="$APPFOLDER/cpp"
+        MOTION_DSP=DefaultMotionDSPAndroid.h
+    fi
+    MOTION_CPP="$MOTION_DIR/DspFaustMotion.cpp"
+    MOTION_ARCH="$FAUSTLIB/api-allen/motion"
+    # Rebuild the bundled default with the same Faust headers as the main DSP.
+    # Reusing a project also preserves an explicitly supplied custom motion DSP.
+    if [ "$CHANGELIB" = "1" ] || [ ! -f "$MOTION_CPP" ] ||
+        grep -Fq 'm->declare("filename", "motion_v7d.lib")' "$MOTION_CPP"; then
+        if [ "$CHANGELIB" = "1" ]; then
+            MOTION_INPUT=("$LIBMOTION")
+        else
+            MOTION_INPUT=(-inj "$MOTION_ARCH/$MOTION_DSP")
+        fi
+        MOTION_TEMP=$(mktemp "$MOTION_DIR/.DspFaustMotion.XXXXXX") || exit 1
+        if ! faust -i -a "$MOTION_ARCH/DspFaustMotion.cpp" -cn mydsp2 \
+            "${MOTION_INPUT[@]}" -o "$MOTION_TEMP" > "$LOG"; then
+            rm -f "$MOTION_TEMP"
+            exit 1
+        fi
+        {
+            if [ "$IOSMOTION" = "1" ]; then
+                echo "#include <TargetConditionals.h>"
+                if [ "$OSCMOTIONCTRL" = "1" ]; then
+                    echo "#define OSCCTRL 1"
+                    case " $OPTIONS " in
+                        *" -oscalias "*) echo "#define OSCALIAS 1" ;;
+                        *" -oscall "*) echo "#define OSCALL 1" ;;
+                    esac
+                fi
+            fi
+            # Remove the public C API exposed by the embedded poly engine.
+            sed '/^\/\/ Public C API$/,/^#endif \/\/ __faust_poly_engine__/{ /^#endif \/\/ __faust_poly_engine__/!d; }' "$MOTION_TEMP"
+        } > "$MOTION_CPP"
+        rm -f "$MOTION_TEMP"
+    fi
+    if [ "$IOSMOTION" = "1" ] && [ "$OSCMOTIONCTRL" = "1" ]; then
+        sed -i '' 's,GUI::updateAllGuis(),//,g' "$APPFOLDER/DspFaust.cpp"
+    fi
 fi
 
 

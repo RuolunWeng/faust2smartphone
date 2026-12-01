@@ -24,7 +24,7 @@
 //===============API Reference==============
 //==========================================
 
-class MyFaustPolyEngine;
+class ShcAudioEngine;
 class OSCUI;
 class SoundUI;
 class MidiUI;
@@ -478,7 +478,7 @@ public:
     float getRotationMatrix(int,int);
 
 private:
-    MyFaustPolyEngine *fPolyEngine;
+    ShcAudioEngine *fPolyEngine;
     OSCUI *fOSCUI;
     SoundUI* fSoundInterface;
     MidiUI *fMidiUI;

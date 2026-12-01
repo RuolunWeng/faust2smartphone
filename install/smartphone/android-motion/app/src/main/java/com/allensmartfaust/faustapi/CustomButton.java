@@ -388,8 +388,41 @@ public class CustomButton extends View {
 
     public void updateButtonSelectedColor(boolean sel) {
         selected = sel;
+        setSelected(sel);
         paint.setColor(sel ? selectedColor : newGrayColor);
         invalidate();
+    }
+
+    void displayGateValue(boolean on) {
+        if (touchOwner != -1 || isSelected() == on) return;
+        setSelected(on);
+        if ("checkbox".equals(customButtonType)) {
+            updateButtonSelectedColor(on);
+        } else {
+            padPaint.setColor(on ? selectedColor : Color.BLACK);
+            padPaint.setStrokeWidth(on ? 6 : 0);
+            invalidate();
+        }
+    }
+
+    void displaySliderValue(float value) {
+        if (touchOwner != -1) return;
+        if ("hslider".equals(customButtonType)) {
+            if (normalizedHorizontalFill == null || normalizedHorizontalFill != value)
+                updateVumeterXButton(value);
+        } else if (normalizedVerticalFill == null || normalizedVerticalFill != value) {
+            updateVumeterYButton(value);
+        }
+    }
+
+    void displayPadValue(boolean on, float x, float y) {
+        if (touchOwner != -1) return;
+        if (padPressed != on) {
+            padPressed = on;
+            setSelected(on);
+            invalidate();
+        }
+        updatePadButton(x, y);
     }
 
     public void setLineWidth(int width) { lineWidth = width; }
@@ -1050,6 +1083,9 @@ public class CustomButton extends View {
         if (getWidth() <= 0 || getHeight() <= 0) return;
         float lx = mapValue(clampValue(normX, 0, 1), 0, 1, 0, getWidth());
         float ly = mapValue(clampValue(normY, 0, 1), 0, 1, getHeight(), 0);
+        if (horizontalLine != null && verticalLine != null && horizontalLine.top == ly
+                && horizontalLine.right == getWidth() && verticalLine.left == lx
+                && verticalLine.bottom == getHeight()) return;
         horizontalLine = new RectF(0, ly, getWidth(), ly + lineWidth);
         verticalLine = new RectF(lx, 0, lx + lineWidth, getHeight());
         invalidate();

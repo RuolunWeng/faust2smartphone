@@ -244,6 +244,14 @@
     [self setBackgroundColor:self.selectedColor];
 }
 
+- (void)displayMomentaryButtonPressed:(BOOL)pressed {
+    self.selected = pressed;
+    self.layer.borderColor = (pressed ? self.selectedColor : [UIColor blackColor]).CGColor;
+    self.backgroundColor = pressed
+        ? [self.selectedColor colorWithAlphaComponent:CGColorGetAlpha(self.selectedColor.CGColor) / 2]
+        : self.selectedColor;
+}
+
 - (void)setupTrigCueButton {
     [self setTitle:self.nameForButton forState:UIControlStateNormal];
     [self setBackgroundColor:self.selectedColor];
@@ -480,22 +488,7 @@
             //NSLog(@"Button tapped Down with name: %@, path: %@", self.nameForButton, self.pathForButton);
             [self.delegate buttonTappedWithPath:self.pathForButton value:1];
             
-            self.layer.borderColor= self.selectedColor.CGColor;
-            
-            // Get the current background color
-            UIColor *currentColor = self.backgroundColor;
-            
-            // Extract the RGBA components from the current color
-            CGFloat red, green, blue, alpha;
-            [currentColor getRed:&red green:&green blue:&blue alpha:&alpha];
-            
-            // Create a new color with adjusted alpha value
-            UIColor *newColor = [UIColor colorWithRed:red green:green blue:blue alpha:alpha / 2.0];
-            
-            // Assign the new color to the background color property
-            self.backgroundColor = newColor;
-            
-            //self.alpha -= 0.5;
+            [self displayMomentaryButtonPressed:YES];
         } else if ([self.customButtonType isEqual:@"trigCue"]) {
             // Handle touch event for the button
             // 处理trigCue按钮点击事件
@@ -832,21 +825,7 @@
                 //NSLog(@"Button tapped Up with name: %@, path: %@", self.nameForButton, self.pathForButton);
                 [self.delegate buttonTappedWithPath:self.pathForButton value:0];
                 
-                self.layer.borderColor = [UIColor blackColor].CGColor;
-                // Get the current background color
-                UIColor *currentColor = self.backgroundColor;
-                
-                // Extract the RGBA components from the current color
-                CGFloat red, green, blue, alpha;
-                [currentColor getRed:&red green:&green blue:&blue alpha:&alpha];
-                
-                // Create a new color with adjusted alpha value
-                UIColor *newColor = [UIColor colorWithRed:red green:green blue:blue alpha:alpha* 2.0];
-                
-                // Assign the new color to the background color property
-                self.backgroundColor = newColor;
-                
-                //self.alpha += 0.5;
+                [self displayMomentaryButtonPressed:NO];
             } else if ([self.customButtonType isEqual:@"checkbox"]) {
                 // Handle touch event for the button
                 // 处理TOGGLE按钮点击事件

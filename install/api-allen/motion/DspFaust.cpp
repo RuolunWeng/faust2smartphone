@@ -136,6 +136,25 @@ static bool ios_read_file_to_memory(const std::string& path, std::vector<uint8_t
 #include "DspFaustMotion.h"
 #include "DspFaust.h"
 
+class ShcAudioEngine : public MyFaustPolyEngine
+{
+public:
+    ShcAudioEngine(dsp* processor, audio* driver) : MyFaustPolyEngine(processor, driver) {}
+
+    template <typename Parameter>
+    void setParamValue(Parameter parameter, float value)
+    {
+#if OSCCTRL
+        // Reflecting a zone before OSC starts can access an unopened stream.
+        if (!isRunning()) {
+            fAPIUI.setParamValue(parameter, value);
+            return;
+        }
+#endif
+        MyFaustPolyEngine::setParamValue(parameter, value);
+    }
+};
+
 std::list<GUI*> GUI::fGuiList;
 ztimedmap GUI::gTimedZoneMap;
 
@@ -166,7 +185,7 @@ DspFaust::DspFaust(DspFaustMotion *dspFaustMotion, int sample_rate, int buffer_s
 }
 
 void DspFaust::init(dsp* mono_dsp,audio* driver){
-    fPolyEngine = new MyFaustPolyEngine(mono_dsp,driver);
+    fPolyEngine = new ShcAudioEngine(mono_dsp, driver);
 
 // OSC
 #if OSCCTRL
