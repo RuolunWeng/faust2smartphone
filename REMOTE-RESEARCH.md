@@ -168,6 +168,15 @@ again after disconnect. The same local Gain returned to 0.5000. This
 automation used the pasted link and read the audio-track and host DSP
 state. Camera pairing and speaker listening use separate acceptance steps.
 
+After merging master 1.102 (`1021211`), a fresh Android
+`-androidmotion -remoteonly -oscall` export compiled and linked the OSC
+source for both ARM ABIs. On Huawei, Remote Only and Local + Remote kept
+the original SHCUI and sent Hold to the host. The AudioFlinger playback
+track stayed paused in Remote Only and active in Local + Remote. The
+Desktop OSC bridge changed Gain to 0.6250 on the native screen. After
+disconnecting, a direct OSC message to the phone changed local Gain to
+0.7200.
+
 ### Grouped accelerometer and OSC
 
 On the Desktop host, enable **Assign groups** and **Assign motion by group**.
