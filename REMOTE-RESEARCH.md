@@ -120,8 +120,8 @@ sample.
 
 ## Next implementation
 
-- Validate Motion and Local + Remote audio together on the iPhone SE, including
-  stopping sensor updates and releasing a held gate when the app backgrounds.
+- Repeat the standalone iOS hold and sensor lifecycle check when switching to
+  the background while the button is held.
 - Extend the Android session beyond the output-only DSPs used for the first
   Local + Remote verification.
 
@@ -136,7 +136,11 @@ sample.
   `0.625`, which appeared in native SHCUI. The phone DSP meter reached
   `0.024` during Hold. Pressing Home while still holding the button released
   the gate and stopped accelerometer events. On the iPhone SE, the same QR
-  joined in Remote Only.
+  joined in Remote Only. The updated Local + Remote build connected with the
+  same QR. The user confirmed changing Tilt and heard Hold through the phone
+  speaker. After adding a Faust DSP to the Server's OSC backend, the iPhone
+  user saw the host Level rise and return to zero. Three Android captures
+  showed the same host meter behavior.
 
 - The installed 1.1 generator matched the tracked `install/faust2smartphone`
   script. It generated an Xcode project from a two-group DSP with a button,
