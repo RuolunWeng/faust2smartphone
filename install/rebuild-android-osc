@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -ne 3 ]; then
+    echo "Usage: bash rebuild-android-osc FAUST_ARCHITECTURE ANDROID_NDK GENERATED_PROJECT" >&2
+    exit 2
+fi
+
+architecture=$(cd "$1" && pwd)
+ndk=$(cd "$2" && pwd)
+project=$(cd "$3" && pwd)
+target="$project/app/lib/liboscfaust/libs"
+abis=(arm64-v8a armeabi-v7a)
+if [ ! -f "$architecture/osclib/android/jni/Android.mk" ] ||
+    [ ! -f "$architecture/faust/gui/GUI.h" ] || [ ! -x "$ndk/ndk-build" ]; then
+    echo "Provide a Faust architecture source directory and an Android NDK." >&2
+    exit 1
+fi
+for abi in "${abis[@]}"; do
+    if [ ! -f "$target/$abi/libOSCFaust.so" ]; then
+        echo "Generate an Android Motion project with -oscall or -oscalias first." >&2
+        exit 1
+    fi
+done
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/faust-android-osc.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+cp -R "$architecture/faust" "$architecture/osclib" "$work"
+python3 - "$work/osclib" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+makefile = root / "android/jni/Android.mk"
+makefile.write_text(makefile.read_text().replace("-Dandroid ", ""))
+threads = root / "faust/src/threads/pthreads_impl.cpp"
+threads.write_text(threads.read_text().replace("#ifndef android", "#ifndef __ANDROID__"))
+PY
+
+builder=(bash "$ndk/ndk-build")
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
+    builder=(arch -x86_64 "${builder[@]}")
+fi
+(
+    cd "$work/osclib/android"
+    "${builder[@]}" APP_ABI="${abis[*]}" APP_PLATFORM=android-21
+)
+for nm in "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-nm; do
+    if [ -x "$nm" ]; then break; fi
+done
+test -x "$nm"
+object=$(find "$project/app/.cxx" -name DspFaust.cpp.o -print -quit)
+if [ -z "$object" ]; then
+    echo "Run the generated project's Gradle build once to compile the DSP object." >&2
+    exit 1
+fi
+expected=$("$nm" --undefined-only "$object" | awk '$NF ~ /OSCControlerC[12]E/ { print $NF }')
+for abi in "${abis[@]}"; do
+    candidate="$work/osclib/android/libs/$abi/libOSCFaust.so"
+    available=$("$nm" --dynamic --defined-only "$candidate" |
+        awk -v symbol="$expected" '$NF == symbol { print symbol }')
+    if [ -z "$expected" ] || [ "$available" != "$expected" ]; then
+        echo "OSC constructor ABI mismatch for $abi. Use sources matching this export." >&2
+        exit 1
+    fi
+done
+for abi in "${abis[@]}"; do
+    cp "$work/osclib/android/libs/$abi/libOSCFaust.so" "$target/$abi/libOSCFaust.so"
+done

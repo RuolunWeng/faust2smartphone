@@ -166,14 +166,37 @@ sample.
 - Connect Remote settings to the existing mobile SHCUI performance screens.
   Verify that the Android and iOS exports preserve the original operation
   and style in local performance, Remote Only, and Local + Remote.
-- Resolve the Android `-oscall` native crash during local OSC startup before
-  accepting the generated app's OSC coexistence.
+- Integrate a compiler-compatible Android OSC library into fresh exports and
+  test native OSC traffic while Local + Remote is connected.
 - Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
   pressed. The Remote Only automation covers pressing Home after releasing Hold.
 - Extend the Android session beyond the output-only DSPs used for the first
   Local + Remote verification.
 
 ## Verification
+
+On the Huawei, the bundled Android OSC library crashed in `OSCUI::run()`
+before the audio driver started. Rebuilding Faust OSC from the matching
+source headers restored Local + Remote startup and Hold/Level feedback.
+Use the source release that matches the OSC API in the generated app and
+the Android NDK configured for that app. The first Gradle attempt compiles
+the objects that the helper checks, even if linking fails:
+
+```sh
+./gradlew :app:assembleDebug
+bash /path/to/faust2smartphone/install/rebuild-android-osc \
+  /path/to/faust/architecture /path/to/ndk/23.1.7779620 "$PWD"
+./gradlew :app:assembleDebug
+```
+
+The helper checks both Android ABIs before updating either library. In this
+lab the preinstalled legacy exporter produced an OSC constructor with
+`JSONUI*`, matched by Faust 2.75.7 source. The current checkout's exporter
+compiled against `JSONUIBase*`, matched by the Faust 2.95.0 source.
+After running the helper on a fresh current export, the Huawei joined
+Local + Remote and passed Hold release with a nonzero phone DSP peak
+and host Level feedback. An inbound OSC probe did not produce a visible
+meter change, so bidirectional native OSC is still an acceptance item.
 
 - The experiment branch merged the 1.101 Motion/OSC release. The iOS Relay
   export now updates the existing local-network usage message to cover Relay
