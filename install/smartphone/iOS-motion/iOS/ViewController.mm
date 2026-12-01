@@ -13,6 +13,7 @@
 #include "SHCStyleDescriptor.h"
 #include "SHCUILabelSnapshot.h"
 #import <AVFoundation/AVFoundation.h>
+#import <Network/Network.h>
 
 #define ONE_G 9.81
 #define kGUIUpdateRate 30
@@ -29,6 +30,7 @@
     BOOL _dspReady;
     BOOL _audioReady;
     BOOL _audioInterrupted;
+    BOOL _requestedOSCLocalNetwork;
     NSUInteger _audioRequest;
     NSUInteger _motionGeneration;
     double _motionInterval;
@@ -181,6 +183,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
                 [self customTabSelectionDidChange];
             }
             BOOL active = [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+            [self requestOSCLocalNetworkIfNeeded];
             _audioReady = running && active && !_audioInterrupted;
             if (_audioReady) [self resumeMotionAndGUI];
             else [self requestAudio:active && !_audioInterrupted];
@@ -1087,7 +1090,43 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     [self requestAudio:NO];
 }
 
+- (void)requestOSCLocalNetworkIfNeeded {
+    if (_requestedOSCLocalNetwork || !_dspReady || !dspFaust->getOSCIsOn() ||
+        [UIApplication sharedApplication].applicationState != UIApplicationStateActive ||
+        oscAddress.length == 0 || oscOutPort.length == 0) return;
+
+    // A foreground UDP connection lets iOS request access even if the first
+    // OSC send happened while the app was still becoming active.
+    nw_endpoint_t endpoint = nw_endpoint_create_host(oscAddress.UTF8String, oscOutPort.UTF8String);
+    nw_parameters_t parameters = nw_parameters_create_secure_udp(
+        NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    nw_connection_t connection = nw_connection_create(endpoint, parameters);
+    [endpoint release];
+    [parameters release];
+    if (!connection) return;
+    _requestedOSCLocalNetwork = YES;
+    nw_connection_set_queue(connection, dispatch_get_main_queue());
+    nw_connection_set_state_changed_handler(connection, ^(nw_connection_state_t state, nw_error_t error) {
+        if (state == nw_connection_state_waiting) {
+            nw_path_t path = nw_connection_copy_current_path(connection);
+            if (path && nw_path_get_unsatisfied_reason(path) == nw_path_unsatisfied_reason_local_network_denied)
+                NSLog(@"OSC is waiting for Local Network access");
+            [path release];
+        } else if (state == nw_connection_state_ready || state == nw_connection_state_failed) {
+            nw_connection_set_state_changed_handler(connection, nil);
+            nw_connection_cancel(connection);
+        }
+    });
+    nw_connection_start(connection);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        nw_connection_set_state_changed_handler(connection, nil);
+        nw_connection_cancel(connection);
+    });
+    [connection release];
+}
+
 - (void)appBecameActive:(NSNotification *)notification {
+    [self requestOSCLocalNetworkIfNeeded];
     if (!_audioInterrupted) [self requestAudio:YES];
 }
 

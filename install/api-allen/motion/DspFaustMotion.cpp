@@ -59,8 +59,11 @@ static void osc_compute_callback(void* arg)
 // Polyphony
 //**************************************************************
 
+// The main DSP provides the public Faust C API. This engine uses a different DSP class.
+#define FaustPolyEngine FaustPolyMotionEngine
 #include "faust/dsp/faust-poly-engine.h"
 #include "faust/dsp/faust-motion-engine.h"
+#undef FaustPolyEngine
 
 //**************************************************************
 // IOS Coreaudio
@@ -95,9 +98,10 @@ void DspFaustMotion::init(myaudio* driver){
         argv[1] = "-xmit";
         #if OSCALL
             argv[2] = "1";
-        #endif
-        #if OSCALIAS
+        #elif OSCALIAS
             argv[2] = "2";
+        #else
+            argv[2] = "0";
         #endif
         argv[3] = "-desthost";
         argv[4] = OSC_IP_ADDRESS;

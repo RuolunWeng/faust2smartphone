@@ -1,6 +1,6 @@
 # Android Motion JNI bindings
 
-The faust2smartphone 1.1 Motion template uses these JNI bindings to access
+The faust2smartphone 1.101 Motion template uses these JNI bindings to access
 the generated DSP and its parameter metadata. For a complete app project,
 run `faust2smartphone -androidmotion yourFaustCode.dsp`.
 

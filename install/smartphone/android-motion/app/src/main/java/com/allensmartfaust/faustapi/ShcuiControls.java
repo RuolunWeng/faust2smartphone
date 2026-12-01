@@ -104,8 +104,6 @@ final class ShcuiControls {
 
     private void refresh(CustomButton button) {
         boolean meter = button.customButtonType.endsWith("bargraph");
-        if (!meter && !button.hasMenuStyle() && !button.hasRadioStyle() && !button.hasKnobStyle()
-                && !button.customButtonType.equals("nentry")) return;
         String path = button.pathForButton;
         float value = dsp.getParamValue(path);
         if (!ShcuiNumberPolicy.isFinite(value)) return;
@@ -119,7 +117,32 @@ final class ShcuiControls {
             float normalized = max > min ? (value - min) / (max - min) : 0;
             if (button.customButtonType.equals("hbargraph")) button.updateVumeterXButton(normalized);
             else button.updateVumeterYButton(normalized);
+        } else {
+            switch (button.customButtonType) {
+                case "checkbox":
+                case "button":
+                    button.displayGateValue(value >= 0.5f);
+                    break;
+                case "hslider":
+                case "vslider":
+                    button.displaySliderValue(normalizedValue(path, value));
+                    break;
+                case "pad":
+                    String x = path + "_X";
+                    String y = path + "_Y";
+                    button.displayPadValue(value >= 0.5f,
+                            normalizedValue(x, dsp.getParamValue(x)),
+                            normalizedValue(y, dsp.getParamValue(y)));
+                    break;
+            }
         }
+    }
+
+    private float normalizedValue(String path, float value) {
+        float min = dsp.getParamMin(path);
+        float max = dsp.getParamMax(path);
+        return max > min && ShcuiNumberPolicy.isFinite(value)
+                ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
     }
 
     private void showMenu(CustomButton button, ShcuiStyleDescriptor descriptor) {
