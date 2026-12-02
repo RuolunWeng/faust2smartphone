@@ -58,6 +58,53 @@ saved `SHCdyna-Remote.maxpat`. When running it, open the temporary patch
 printed by Terminal and enable MSP. Ctrl-C closes the published room. The
 next run creates a fresh link from the edited patch.
 
+## Build both phone apps and an editable host from one DSP
+
+Use the Faust Remote lab to expand and stamp your source once. Give each
+platform its own working directory because both exports use the DSP
+filename for the generated project directory.
+
+```sh
+mkdir -p "$work/prepared" "$work/android" "$work/ios"
+node "$lab/prepare-active-piece.mjs" "$source_dsp" "$work/prepared" MotionLab
+prepared="$work/prepared/MotionLabHost.dsp"
+for platform in android ios; do
+  cp "$prepared" "$work/$platform/TerminalMotion.dsp"
+done
+(cd "$work/android" && faust2smartphone -androidmotion -remoteonly -oscall TerminalMotion.dsp)
+(cd "$work/ios" && faust2smartphone -iosmotion -remoteonly TerminalMotion.dsp)
+faust2smartphone -remotehost create "$remote_tools" --dsp "$prepared" --project "$work/host"
+```
+
+Build the Android project with `./gradlew :app:assembleDebug` using JDK 11.
+For a physical iOS device, build the `FaustAPI` scheme with
+`xcodebuild -project iOS.xcodeproj -scheme FaustAPI -configuration Debug -destination 'generic/platform=iOS' build`
+and use your Apple Development signing settings. Install the resulting APK
+and app on their respective phones. Scope any private CA to the Debug
+build, using the trust configuration below.
+
+In the saved host project, run `npm ci` once. To test a host-only change,
+edit `host.mjs` and run `faust2smartphone -remotehost run . --groups` with
+the LAN TLS options above. For example, in the sample backend, multiply
+its return value in the meter response by `0.5`. Both generated apps may
+join the new room without being rebuilt because the DSP revision and
+control layout still match. Use the new pairing link after each restart.
+Confirm each phone keeps its own SHCUI tabs, then press and release Hold
+and check the host meter. If you change the DSP source, prepare it again
+and regenerate the host and both mobile projects.
+
+On 2026-12-02, fresh MotionLab projects built from the same stamped DSP
+using Faust 2.95.5 for mobile, JDK 11 for Android and Xcode 26.3 for iOS.
+The signed iOS app and the OSC-enabled Android app installed on iPhone SE
+and Huawei Android 10. Their original SHCUI tabs stayed available in one
+HTTPS room from the edited Server. XCUITest joined Left, held and
+released the native Hold twice, and disconnected successfully. Huawei
+joined Right and its native bargraph read 0.009570902 during Hold and 0
+after release. A separate automated restart check measured 0.01918088
+before the host edit and 0.00953949 after it. It also verified old-link
+rejection and runtime cleanup. The device tests used an injected pairing
+link and scoped lab CA. Camera and speaker listening need separate checks.
+
 ## Pair and play
 
 - Start an upstream-compatible Faust Relay host with HTTPS and a certificate
@@ -217,12 +264,8 @@ sample.
 
 ## Next implementation
 
-- Integrate the terminal build and publish workflow with an editable host
-  export that can be restarted in place. The editable Server backend is
-  available through `-remotehost`. The remaining workflow combines project
-  generation, native builds, and publishing from the same instrument.
-- Retest the original performance screens on both platforms in the same
-  room, with direct Max and a Server that uses an editable OSC backend.
+- Repeat the complete Terminal export and two-device flow with a direct
+  Max host. Check the device camera and speaker routes in both Remote modes.
 - Test bidirectional native Android OSC while Local + Remote is connected.
 - Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
   pressed. The Remote Only automation covers pressing Home after releasing Hold.
