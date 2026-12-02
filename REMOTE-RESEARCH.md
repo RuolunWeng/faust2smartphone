@@ -200,8 +200,19 @@ Run the matching regression from this repository with
 `swiftc install/smartphone/iOS-motion/iOS/RemoteModel.swift tests/RemotePadContract.swift -o /tmp/remote-pad-contract`
 and execute `/tmp/remote-pad-contract`.
 
-Android Local + Remote currently accepts output-only DSPs. Its existing local
-play entry handles microphone instruments.
+Android's original SHCUI can negotiate a matching DSP that declares audio
+inputs. The separate generated relay controller still limits Local + Remote
+to output-only DSPs. In the original SHCUI, the phone and host each need
+their own audio source. Relay carries control values, motion and meters.
+
+A one-input SHCUI DSP was prepared and exported using
+`-androidmotion -remoteonly`. The generated Android debug APK built
+successfully. The same prepared DSP published to Desktop Server with
+`--osc-input` and `--osc-target` on loopback. An external Faust DSP fed a
+constant input of `0.25`, and a Relay client changed Gain from `0.5` to
+`0.8` to `0`. The client received the actual DSP meter sequence
+`0.125 → 0.200 → 0` via OSC and Relay. This verifies the host input
+path. The bundled Server DSP backend requires an output-only instrument.
 
 ### Remote Only on the original SHCUI
 
@@ -334,8 +345,9 @@ Left still requires a physical repeat with the assigned group visible.
 - Test bidirectional native Android OSC while Local + Remote is connected.
 - Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
   pressed. The Remote Only automation covers pressing Home after releasing Hold.
-- Extend the Android session beyond the output-only DSPs used for the first
-  Local + Remote verification.
+- Verify a microphone DSP on Android in the original SHCUI with Local +
+  Remote. Use a separate host audio source through the external OSC backend
+  and check microphone permission, local sound and the host meter.
 
 ## Verification
 
