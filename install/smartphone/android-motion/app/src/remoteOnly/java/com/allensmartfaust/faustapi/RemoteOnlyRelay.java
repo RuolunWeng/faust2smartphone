@@ -17,6 +17,7 @@ final class RemoteOnlyRelay extends WebSocketListener {
     private final OkHttpClient http = new OkHttpClient.Builder()
             .followRedirects(false).followSslRedirects(false).build();
     private final Listener listener;
+    private final RelayWelcomeChunks welcomeChunks = new RelayWelcomeChunks();
     private final String id = UUID.randomUUID().toString();
     private String token;
     private WebSocket socket;
@@ -92,6 +93,10 @@ final class RemoteOnlyRelay extends WebSocketListener {
             if (text.isEmpty() || text.length() > MAX_FRAME_BYTES
                     || (text.charAt(0) != 'c' && text.charAt(0) != 's')) throw new IllegalArgumentException();
             JSONObject frame = new JSONObject(text.substring(1));
+            if (inputs == null) {
+                frame = welcomeChunks.accept(frame);
+                if (frame == null) return;
+            }
             String type = frame.getString("type");
             if ("welcome".equals(type)) {
                 if (frame.getInt("v") != 1 || !"bi".equals(frame.getString("mode"))) throw new IllegalArgumentException();

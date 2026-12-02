@@ -348,6 +348,12 @@ Left still requires a physical repeat with the assigned group visible.
 - Verify a microphone DSP on Android in the original SHCUI with Local +
   Remote. Use a separate host audio source through the external OSC backend
   and check microphone permission, local sound and the host meter.
+- Verify chunked Relay welcome messages in the generated iOS app and in the
+  SHCdyna apps. The generated Android app now reassembles ordered welcome
+  chunks before checking the DSP revision and SHCUI. Its JVM regression
+  reconstructed an official Faust Relay 0.23.0 welcome from six WebSocket
+  frames with 1,400 inputs and two meters. An Android device run with a large
+  instrument is still needed.
 
 ## Verification
 
