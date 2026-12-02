@@ -45,6 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
 //@property (nonatomic, strong) NSMutableArray *padButtons;
 
 - (NSArray<CustomButton *> *)activePageControls;
+- (void)selectTabNamed:(NSString *)title;
 - (nullable CustomButton *)setContentViewWithButtonType:(NSString *)buttonType
                                    X:(int)coordinationX
                                    Y:(int)coordinationY

@@ -85,13 +85,7 @@ public class CustomTabView extends LinearLayout {
         background.addState(new int[]{android.R.attr.state_selected}, tabBackground(Color.rgb(122, 0, 0)));
         background.addState(new int[]{}, tabBackground(Color.rgb(50, 50, 50)));
         button.setBackground(background);
-        button.setOnClickListener(new OnClickListener() {
-            @Override
-            public void onClick(View view) {
-                showContentView(title);
-                tabScroll.smoothScrollTo(view.getLeft() - (tabScroll.getWidth() - view.getWidth()) / 2, 0);
-            }
-        });
+        button.setOnClickListener(view -> selectTab(button));
         return button;
     }
 
@@ -122,6 +116,20 @@ public class CustomTabView extends LinearLayout {
             tabLayout.addView(button, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, 1));
         }
         showContentView(selectedTab == null ? tabButtons.get(0).getText().toString() : selectedTab);
+    }
+
+    private void selectTab(TextView button) {
+        showContentView(button.getText().toString());
+        tabScroll.smoothScrollTo(button.getLeft() - (tabScroll.getWidth() - button.getWidth()) / 2, 0);
+    }
+
+    void selectTabNamed(String title) {
+        for (TextView button : tabButtons) {
+            if (title.contentEquals(button.getText())) {
+                selectTab(button);
+                return;
+            }
+        }
     }
 
     public void showContentView(String title) {

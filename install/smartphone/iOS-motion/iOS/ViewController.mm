@@ -627,6 +627,10 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     }
 }
 
+- (void)activeRelayJoinedGroup:(NSString *)group {
+    [self.customTabView selectTabNamed:group];
+}
+
 - (void)activeRelayStatus:(NSString *)message {
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }

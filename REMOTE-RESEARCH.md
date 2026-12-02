@@ -306,6 +306,27 @@ Vision on macOS recovered the same complete link from the rendered QR.
 This exercised image decoding with the emitted SVG. Live camera capture
 and speaker listening require the physical steps above.
 
+On 2026-12-02, both generated MotionLab apps optically scanned the
+Desktop HTTPS Server QR in Remote Only and Local + Remote. On iPhone
+SE and Huawei, the listener confirmed that Remote Only was silent on
+the phone and Local + Remote played during Hold and went quiet on
+release. The host recorded both group gates releasing and both DSP
+meters returning to zero. This optical session used the Server path.
+
+After joining an assigned group, both templates select the existing
+SHCUI tab with the same name, if present. Other tabs still show host
+feedback when those groups are active. Switching tabs leaves the host
+assignment in place. Settings shows the assigned group while connected.
+If a tab with the group name is absent, the current tab stays selected.
+On the iPhone SE, the reported Right-meter symptom occurred after the
+host assigned Left while Right remained visible. A five-second Hold on
+the assigned Left tab gave continuous Level feedback. On 2026-12-03,
+iPhone SE automation started on Right, joined as Left, selected Left
+and sent Hold in both Remote modes in separate checks. The Local +
+Remote run completed with host Level near 0.0191 followed by zero.
+The Android rebuild passed. A report of missing Android feedback on
+Left still requires a physical repeat with the assigned group visible.
+
 ## Next implementation
 
 - Check camera pairing and speaker output in both modes using the

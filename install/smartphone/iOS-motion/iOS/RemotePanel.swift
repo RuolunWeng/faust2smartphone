@@ -86,6 +86,7 @@ final class StandaloneLauncher: UIViewController {
 @objc protocol SHCActiveRelayDelegate: AnyObject {
     func activeRelayApply(_ path: String, value: Double)
     func activeRelayStatus(_ message: String)
+    func activeRelayJoinedGroup(_ group: String)
     func activeRelayRemoteOnlyChanged(_ enabled: Bool)
 }
 
@@ -193,6 +194,7 @@ final class ActiveShcuiRelay: NSObject {
                 for (path, value) in snapshot.values { self.receive(next, path, value) }
                 let mode = next.remoteOnly ? "Remote Only" : "Local + Remote"
                 let status = mode + " connected" + (snapshot.group.map { " · " + $0 } ?? "")
+                if let group = snapshot.group { self.delegate?.activeRelayJoinedGroup(group) }
                 self.sessionStatus = status
                 self.delegate?.activeRelayStatus(status)
                 while !Task.isCancelled, self.active === next {

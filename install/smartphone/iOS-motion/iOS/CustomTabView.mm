@@ -162,6 +162,15 @@ static char SHCControlRectKey;
     [self.delegate customTabSelectionDidChange];
 }
 
+- (void)selectTabNamed:(NSString *)title {
+    for (UIButton *button in self.tabButtons) {
+        if ([button.currentTitle isEqualToString:title]) {
+            [self tabButtonTapped:button];
+            return;
+        }
+    }
+}
+
 - (void)tabButtonTapped:(UIButton *)sender {
     [self selectTab:sender];
     CGFloat center = CGRectGetMidX(sender.frame) - _tabScroll.bounds.size.width / 2;

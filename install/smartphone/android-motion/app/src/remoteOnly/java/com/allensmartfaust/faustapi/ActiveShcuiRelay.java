@@ -39,7 +39,8 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
     @Override public void settings() {
         if (active != null) {
             new AlertDialog.Builder(activity).setTitle("Remote")
-                    .setItems(new String[]{"Disconnect Remote"}, (d, i) -> close())
+                    .setMessage(active.status)
+                    .setPositiveButton("Disconnect Remote", (d, i) -> close())
                     .setNegativeButton(android.R.string.cancel, null).show();
             return;
         }
@@ -166,6 +167,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         Map<String, LocalRemoteInstrument.Control> controls = new HashMap<>();
         JSONArray inputs, outputs;
         String group = "";
+        String status = "Connecting";
         int axes;
         long lastMotion;
         final Runnable timeout = () -> fail("Remote connection timed out");
@@ -245,9 +247,11 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
                 remoteOnlyReady = true;
                 activity.remoteOnlyReady();
             }
+            if (!group.isEmpty() && activity.touchUItabView != null) activity.touchUItabView.selectTabNamed(group);
             main.removeCallbacks(timeout);
-            report((remoteOnly ? "Remote Only connected" : "Local + Remote connected")
-                    + (group.isEmpty() ? "" : " · " + group));
+            status = (remoteOnly ? "Remote Only connected" : "Local + Remote connected")
+                    + (group.isEmpty() ? "" : " · " + group);
+            report(status);
         }
 
         private void updateMeters(JSONArray values, JSONArray indices) throws JSONException {
