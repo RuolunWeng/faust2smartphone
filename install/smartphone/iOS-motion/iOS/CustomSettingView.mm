@@ -21,6 +21,10 @@ static CGFloat  PAD      = 16;
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 - (instancetype)initWithFrame:(CGRect)frame {
+    return [self initWithFrame:frame midiEnabled:NO];
+}
+
+- (instancetype)initWithFrame:(CGRect)frame midiEnabled:(BOOL)midiEnabled {
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = BG();
@@ -59,7 +63,7 @@ static CGFloat  PAD      = 16;
     // ── Settings page ─────────────────────────────────────────────────────────
     self.settingsView = [[UIView alloc] initWithFrame:CGRectMake(0, contentY, frame.size.width, contentH)];
     self.settingsView.backgroundColor = [UIColor clearColor];
-    [self setupSettingsView:self.settingsView withFrame:frame];
+    [self setupSettingsView:self.settingsView withFrame:frame midiEnabled:midiEnabled];
     [self addSubview:self.settingsView];
 
     // ── Info page ─────────────────────────────────────────────────────────────
@@ -116,7 +120,7 @@ static CGFloat  PAD      = 16;
 }
 
 // ── Settings page layout ──────────────────────────────────────────────────────
-- (void)setupSettingsView:(UIView *)view withFrame:(CGRect)frame {
+- (void)setupSettingsView:(UIView *)view withFrame:(CGRect)frame midiEnabled:(BOOL)midiEnabled {
     CGFloat w = frame.size.width;
     CGFloat y = 0;
     CGFloat innerW = w - PAD*2;
@@ -251,6 +255,16 @@ static CGFloat  PAD      = 16;
 
     y += card4.frame.size.height + 24;
 
+    if (midiEnabled) {
+        [content addSubview:[self sectionLabel:@"MIDI" y:y width:w]];
+        y += 26;
+        UIButton *devices = [self actionBtn:@"MIDI Devices" color:ACCENT()
+                                     frame:CGRectMake(PAD, y, innerW, ROW_H)];
+        [devices addTarget:self action:@selector(showMIDIDevices:) forControlEvents:UIControlEventTouchUpInside];
+        [content addSubview:devices];
+        y += ROW_H + PAD;
+    }
+
     // ── Finalize scroll content ───────────────────────────────────────────────
     content.frame = CGRectMake(0, 0, w, y);
     sv.contentSize = CGSizeMake(w, y);
@@ -335,6 +349,11 @@ static CGFloat  PAD      = 16;
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
+- (void)showMIDIDevices:(UIButton *)sender {
+    [self endEditing:YES];
+    [_delegate customSettingViewShowMIDIDevices];
+}
+
 - (void)setOSC:(UIButton *)sender {
     [self.ip resignFirstResponder];
     [self.inPort resignFirstResponder];

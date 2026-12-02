@@ -133,6 +133,9 @@ static bool ios_read_file_to_memory(const std::string& path, std::vector<uint8_t
 #include <mutex>
 #include "faust/gui/MidiUI.h"
 #elif MIDI_SUPPORT
+#if IOS_DRIVER
+#include <mutex>
+#endif
 #include "faust/midi/rt-midi.h"
 #include "faust/midi/RtMidi.cpp"
 #endif
@@ -226,6 +229,70 @@ public:
 };
 #endif
 
+
+#if MIDI_SUPPORT && IOS_DRIVER
+// RtMidi replaces its port vectors when the device list changes. Skip
+// sending during that transition, including sends triggered by callbacks.
+class MotionIOSMidiHandler final : public rt_midi {
+    std::recursive_mutex ports;
+
+    template <typename Send>
+    void ifPortsReady(Send send)
+    {
+        std::unique_lock<std::recursive_mutex> lock(ports, std::try_to_lock);
+        if (lock.owns_lock()) send();
+    }
+
+public:
+    bool startMidi() override
+    {
+        std::lock_guard<std::recursive_mutex> lock(ports);
+        return rt_midi::startMidi();
+    }
+
+    void stopMidi() override
+    {
+        std::lock_guard<std::recursive_mutex> lock(ports);
+        rt_midi::stopMidi();
+    }
+
+    MapUI* keyOn(int channel, int pitch, int velocity) override
+    {
+        ifPortsReady([&] { rt_midi::keyOn(channel, pitch, velocity); });
+        return nullptr;
+    }
+
+    void keyOff(int channel, int pitch, int velocity) override
+    { ifPortsReady([&] { rt_midi::keyOff(channel, pitch, velocity); }); }
+
+    void keyPress(int channel, int pitch, int value) override
+    { ifPortsReady([&] { rt_midi::keyPress(channel, pitch, value); }); }
+
+    void chanPress(int channel, int value) override
+    { ifPortsReady([&] { rt_midi::chanPress(channel, value); }); }
+
+    void ctrlChange(int channel, int control, int value) override
+    { ifPortsReady([&] { rt_midi::ctrlChange(channel, control, value); }); }
+
+    void progChange(int channel, int value) override
+    { ifPortsReady([&] { rt_midi::progChange(channel, value); }); }
+
+    void pitchWheel(int channel, int value) override
+    { ifPortsReady([&] { rt_midi::pitchWheel(channel, value); }); }
+
+    void startSync(double date) override
+    { ifPortsReady([&] { rt_midi::startSync(date); }); }
+
+    void stopSync(double date) override
+    { ifPortsReady([&] { rt_midi::stopSync(date); }); }
+
+    void clock(double date) override
+    { ifPortsReady([&] { rt_midi::clock(date); }); }
+
+    void sysEx(double date, std::vector<unsigned char>& message) override
+    { ifPortsReady([&] { rt_midi::sysEx(date, message); }); }
+};
+#endif
 
 class ShcAudioEngine : public MyFaustPolyEngine
 {
@@ -327,6 +394,9 @@ void DspFaust::init(dsp* mono_dsp,audio* driver){
 #if ANDROID_DRIVER
     fAndroidMidi = new AndroidMidiHandler();
     fMidiUI = new MidiUI(fAndroidMidi);
+#elif IOS_DRIVER
+    fIOSMidi = new MotionIOSMidiHandler();
+    fMidiUI = new MidiUI(fIOSMidi);
 #else
     fMidiUI = new MidiUI(new rt_midi());
 #endif
@@ -352,6 +422,8 @@ DspFaust::~DspFaust(){
     delete fMidiUI;
 #if ANDROID_DRIVER
     delete fAndroidMidi;
+#elif IOS_DRIVER
+    delete fIOSMidi;
 #endif
 #endif
 
@@ -586,6 +658,15 @@ bool DspFaust::getOSCIsOn() {
     return true;
 #else
     return false;
+#endif
+}
+
+void DspFaust::reconnectMIDIPorts()
+{
+#if MIDI_SUPPORT && IOS_DRIVER
+    fMidiUI->stop();
+    allNotesOff();
+    fMidiUI->run();
 #endif
 }
 

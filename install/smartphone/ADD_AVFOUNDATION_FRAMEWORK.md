@@ -1,6 +1,6 @@
 # Adding AVFoundation Framework to faust2smartphone iOS Templates
 
-The iOS templates in faust2smartphone 1.103 already link
+The iOS templates in faust2smartphone 1.104 already link
 `AVFoundation.framework`. Use the steps below when repairing an older or
 customized Xcode project that reports missing `AVAudioSession` symbols.
 

@@ -5,6 +5,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)customSettingViewSetOSCWithAddress:(NSString *)ip inPort:(NSString *)inPort outPort:(NSString *)outPort;
 
+- (void)customSettingViewShowMIDIDevices;
+
 - (void)customSettingViewSetParamWithValue:(NSString *)value;
 - (void)customSettingViewSetMotionLibParamWithValue:(NSString *)value;
 
@@ -20,6 +22,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface CustomSettingView : UIView <UITextFieldDelegate>
+
+- (instancetype)initWithFrame:(CGRect)frame midiEnabled:(BOOL)midiEnabled;
 
 @property (nonatomic, weak) id<CustomSettingViewDelegate> delegate;
 

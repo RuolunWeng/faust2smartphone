@@ -2,7 +2,7 @@
 
 ## Overview
 
-`faust2api_a` is the Faust API generator bundled with faust2smartphone 1.103.
+`faust2api_a` is the Faust API generator bundled with faust2smartphone 1.104.
 Install Faust and faust2smartphone before using it. Check the installed
 release with `faust2smartphone -v`.
 

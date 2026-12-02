@@ -29,6 +29,7 @@ class OSCUI;
 class SoundUI;
 class MidiUI;
 class AndroidMidiHandler;
+class MotionIOSMidiHandler;
 class DspFaustMotion;
 class audio;
 class dsp;
@@ -448,6 +449,7 @@ public:
     // Returns MIDI is ON or OFF.
     //--------------------------------------------------------
     bool getMIDIIsOn();
+    void reconnectMIDIPorts();
 
 #ifdef __ANDROID__
     void receiveAndroidMidi(int status, int first, int second, double time);
@@ -489,6 +491,7 @@ private:
     OSCUI *fOSCUI;
     SoundUI* fSoundInterface;
     MidiUI *fMidiUI;
+    MotionIOSMidiHandler* fIOSMidi = nullptr;
 #ifdef __ANDROID__
     AndroidMidiHandler* fAndroidMidi = nullptr;
 #endif

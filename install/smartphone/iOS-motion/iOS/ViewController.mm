@@ -13,6 +13,8 @@
 #include "SHCStyleDescriptor.h"
 #include "SHCUILabelSnapshot.h"
 #import <AVFoundation/AVFoundation.h>
+#import <CoreAudioKit/CoreAudioKit.h>
+#import <CoreMIDI/CoreMIDI.h>
 #import <Network/Network.h>
 
 #define ONE_G 9.81
@@ -35,6 +37,8 @@
     NSUInteger _motionGeneration;
     double _motionInterval;
     dispatch_queue_t _audioQueue;
+    NSArray<NSNumber *> *_midiEndpoints;
+    NSTimeInterval _nextMIDIEndpointCheck;
 }
 @property (nonatomic, retain) CustomButton *editingControl;
 @property (nonatomic, assign) UIAlertController *shcuiEditor;
@@ -484,7 +488,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     
 //    self.myCustomSettingView= [[CustomSettingView alloc] initWithFrame:self.view.bounds];
     self.myCustomSettingView= nil;
-    self.myCustomSettingView= [[CustomSettingView alloc] initWithFrame:CGRectMake(0,additionalSettingViewY,self.view.frame.size.width, additionalSettingViewHeight)];
+    self.myCustomSettingView= [[CustomSettingView alloc] initWithFrame:CGRectMake(0,additionalSettingViewY,self.view.frame.size.width, additionalSettingViewHeight)
+                                                       midiEnabled:dspFaust->getMIDIIsOn()];
     self.myCustomSettingView.backgroundColor = [UIColor blackColor];
     self.myCustomSettingView.alpha = 0.95;
     
@@ -981,6 +986,67 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 
+static NSArray<NSNumber *> *SHCMIDIEndpoints(BOOL inputs) {
+    ItemCount count = inputs ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
+    NSMutableArray<NSNumber *> *endpoints = [NSMutableArray arrayWithCapacity:count];
+    for (ItemCount index = 0; index < count; ++index) {
+        MIDIEndpointRef endpoint = inputs ? MIDIGetSource(index) : MIDIGetDestination(index);
+        if (endpoint) [endpoints addObject:@(endpoint)];
+    }
+    return endpoints;
+}
+
+static NSString *SHCMIDIPortList(BOOL inputs) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSNumber *item in SHCMIDIEndpoints(inputs)) {
+        CFStringRef name = nullptr;
+        MIDIObjectGetStringProperty(item.unsignedIntValue, kMIDIPropertyDisplayName, &name);
+        [names addObject:name ? (NSString *)name : @"Unnamed MIDI port"];
+        if (name) CFRelease(name);
+    }
+    return names.count ? [names componentsJoinedByString:@"\n"] : @"None";
+}
+
+- (void)customSettingViewShowMIDIDevices {
+    NSString *message = [NSString stringWithFormat:@"Inputs\n%@\n\nOutputs\n%@",
+                         SHCMIDIPortList(YES), SHCMIDIPortList(NO)];
+    UIAlertController *devices = [UIAlertController alertControllerWithTitle:@"MIDI Devices"
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    [devices addAction:[UIAlertAction actionWithTitle:@"Scan for BLE MIDI" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *action) {
+            CABTMIDICentralViewController *scanner = [[CABTMIDICentralViewController alloc] init];
+            scanner.title = @"Bluetooth MIDI";
+            scanner.navigationItem.rightBarButtonItem = [[[UIBarButtonItem alloc]
+                initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self
+                action:@selector(closeMIDIScanner:)] autorelease];
+            UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:scanner];
+            [self presentViewController:navigation animated:YES completion:nil];
+            [navigation release];
+            [scanner release];
+        }]];
+    [devices addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:devices animated:YES completion:nil];
+}
+
+- (void)closeMIDIScanner:(id)sender {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)refreshMIDIPortsIfNeeded {
+    if (!dspFaust->getMIDIIsOn()) return;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (now < _nextMIDIEndpointCheck) return;
+    _nextMIDIEndpointCheck = now + 1.0;
+    NSArray<NSNumber *> *endpoints =
+        [SHCMIDIEndpoints(YES) arrayByAddingObjectsFromArray:SHCMIDIEndpoints(NO)];
+    if ([_midiEndpoints isEqualToArray:endpoints]) return;
+    [_midiEndpoints release];
+    _midiEndpoints = [endpoints copy];
+    dispatch_async(_audioQueue, ^{
+        if (dspFaust->isRunning()) dspFaust->reconnectMIDIPorts();
+    });
+}
+
 - (void)customSettingViewSetOSCWithAddress:(nonnull NSString *)ip inPort:(nonnull NSString *)inPort outPort:(nonnull NSString *)outPort {
     
     dspFaust->setOSCValue([ip cStringUsingEncoding:[NSString defaultCStringEncoding]], [inPort cStringUsingEncoding:[NSString defaultCStringEncoding]], [outPort cStringUsingEncoding:[NSString defaultCStringEncoding]]);
@@ -1224,6 +1290,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 - (void)updateGUI
 {
     if (!_audioReady) return;
+    [self refreshMIDIPortsIfNeeded];
     if (stateIsOn) {
         _tips.text = [NSString stringWithFormat:@"State = %1.f", dspFaust->getParamValue(stateAddress)];
     }
@@ -1783,6 +1850,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     [_cueText release];
     [_setRefrence release];
     [_editingControl release];
+    [_midiEndpoints release];
     [myCueNumArrary release];
     [myCueTipsArrary release];
     [_screenTouch release];
