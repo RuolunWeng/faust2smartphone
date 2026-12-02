@@ -275,6 +275,37 @@ held level across audio buffers. The audible signal follows the direct path.
 Regenerate the app and publish the newly stamped DSP together when updating the
 sample.
 
+## Camera and speaker acceptance
+
+Use the same prepared DSP to build both apps and publish the host. With
+the app camera open, point the phone at the current host's
+`pairing.svg`. Test the camera path in both modes and record the phone,
+mode, host kind, and assigned group for each run.
+
+1. Start an HTTPS Server or Max room and put the current QR on a second
+   screen. In Max, turn on MSP. A Server backed by the offline sample
+   meter generator produces feedback without playing to the computer's
+   speakers. Use an audible host when testing host playback by ear.
+2. On the phone, open the original instrument, then choose
+   **Settings → Remote → Remote Only → Scan QR** (iOS uses **Setting**).
+   Allow camera and local-network access if prompted. Verify the assigned
+   group and hold the matching SHCUI gate. The host meter should rise.
+   Listen at the phone and confirm its speaker stays quiet.
+3. Disconnect, then pair through **Local + Remote → Scan QR**. Hold and
+   release the same control. Listen for the phone's tone while held and
+   silence after release. Check that the host meter rises and falls.
+   Repeat on the other phone.
+4. Restart the same host and show its new QR. Confirm a fresh scan joins
+   the new room. Record optical pairing and listening separately from
+   automation that pastes a link or reads audio-engine state and meters.
+
+A preliminary QR check used a real HTTPS Max publication on 2026-12-02.
+The Android template's ZXing decoder recovered the complete link from
+centered, off-center and inverted 1280 × 720 luminance frames. Apple
+Vision on macOS recovered the same complete link from the rendered QR.
+This exercised image decoding with the emitted SVG. Live camera capture
+and speaker listening require the physical steps above.
+
 ## Next implementation
 
 - Check camera pairing and speaker output in both modes using the
