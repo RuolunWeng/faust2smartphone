@@ -288,6 +288,26 @@ sample.
 
 ## Camera and speaker acceptance
 
+### Ableton Live host
+
+From the same prepared stereo, output-only DSP, use a Remote tools directory
+with Max for Live support:
+
+```sh
+faust2smartphone -remotehost create "$remote_tools" --kind live --dsp "$prepared" --project "$work/live-host"
+(cd "$work/live-host" && npm ci)
+faust2smartphone -remotehost run "$work/live-host" --groups \
+  --host LAN_IPV4 --port 9446 --cert /path/to/server.pem --key /path/to/server-key.pem
+```
+
+Open the generated `SHCdyna-Live/SHCdyna-Live.maxproj` in Max and export
+the Max Audio Effect as an `.amxd`. Its source patch stays editable.
+The project README explains loading it on a Live audio track and starting
+the room. Pair from the generated app's original Setting menu. Use the
+same DSP revision in both mobile exports and the Live host.
+
+### Optical acceptance procedure
+
 Use the same prepared DSP to build both apps and publish the host. With
 the app camera open, point the phone at the current host's
 `pairing.svg`. Test the camera path in both modes and record the phone,
