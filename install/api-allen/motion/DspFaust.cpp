@@ -128,13 +128,104 @@ static bool ios_read_file_to_memory(const std::string& path, std::vector<uint8_t
 // Interface
 //**************************************************************
 
-#if MIDI_SUPPORT
+#if MIDI_SUPPORT && ANDROID_DRIVER
+#include <array>
+#include <mutex>
+#include "faust/gui/MidiUI.h"
+#elif MIDI_SUPPORT
 #include "faust/midi/rt-midi.h"
 #include "faust/midi/RtMidi.cpp"
 #endif
 
+#if ANDROID_DRIVER
+#include <jni.h>
+#endif
+
 #include "DspFaustMotion.h"
 #include "DspFaust.h"
+
+#if MIDI_SUPPORT && ANDROID_DRIVER
+class AndroidMidiHandler final : public midi_handler {
+    std::mutex mutex;
+    std::array<int, 512> messages{};
+    size_t readIndex = 0;
+    size_t count = 0;
+    bool outputOpen = false;
+
+    void send(int status, int first = 0, int second = 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!outputOpen || count == messages.size()) return;
+        messages[(readIndex + count) % messages.size()] =
+            status | ((first & 127) << 8) | ((second & 127) << 16);
+        ++count;
+    }
+
+public:
+    void receive(int status, int first, int second, double time)
+    {
+        if (status >= 0xf8) {
+            handleSync(time, status);
+        } else {
+            const int type = status & 0xf0;
+            const int channel = status & 0x0f;
+            if (type == MIDI_PROGRAM_CHANGE || type == MIDI_AFTERTOUCH) {
+                handleData1(time, type, channel, first);
+            } else {
+                handleData2(time, type, channel, first, second);
+            }
+        }
+    }
+
+    void setOutputOpen(bool open)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        outputOpen = open;
+        readIndex = count = 0;
+    }
+
+    void stopMidi() override { setOutputOpen(false); }
+
+    int takeOutput()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!count) return 0;
+        const int message = messages[readIndex];
+        readIndex = (readIndex + 1) % messages.size();
+        --count;
+        return message;
+    }
+
+    MapUI* keyOn(int channel, int pitch, int velocity) override
+    {
+        send(MIDI_NOTE_ON | channel, pitch, velocity);
+        return nullptr;
+    }
+
+    void keyOff(int channel, int pitch, int velocity) override
+    { send(MIDI_NOTE_OFF | channel, pitch, velocity); }
+
+    void ctrlChange(int channel, int control, int value) override
+    { send(MIDI_CONTROL_CHANGE | channel, control, value); }
+
+    void keyPress(int channel, int pitch, int value) override
+    { send(MIDI_POLY_AFTERTOUCH | channel, pitch, value); }
+
+    void chanPress(int channel, int value) override
+    { send(MIDI_AFTERTOUCH | channel, value); }
+
+    void progChange(int channel, int value) override
+    { send(MIDI_PROGRAM_CHANGE | channel, value); }
+
+    void pitchWheel(int channel, int value) override
+    { send(MIDI_PITCH_BEND | channel, value, value >> 7); }
+
+    void startSync(double) override { send(MIDI_START); }
+    void stopSync(double) override { send(MIDI_STOP); }
+    void clock(double) override { send(MIDI_CLOCK); }
+};
+#endif
+
 
 class ShcAudioEngine : public MyFaustPolyEngine
 {
@@ -233,7 +324,12 @@ void DspFaust::init(dsp* mono_dsp,audio* driver){
 #endif
 
 #if MIDI_SUPPORT
+#if ANDROID_DRIVER
+    fAndroidMidi = new AndroidMidiHandler();
+    fMidiUI = new MidiUI(fAndroidMidi);
+#else
     fMidiUI = new MidiUI(new rt_midi());
+#endif
 	fPolyEngine->buildUserInterface(fMidiUI);
 #endif
 
@@ -254,6 +350,9 @@ DspFaust::~DspFaust(){
 
 #if MIDI_SUPPORT
     delete fMidiUI;
+#if ANDROID_DRIVER
+    delete fAndroidMidi;
+#endif
 #endif
 
 }
@@ -497,6 +596,52 @@ bool DspFaust::getMIDIIsOn() {
     return false;
 #endif
 }
+
+#if ANDROID_DRIVER
+void DspFaust::receiveAndroidMidi(int status, int first, int second, double time)
+{
+#if MIDI_SUPPORT
+    if (!isRunning()) return;
+    fAndroidMidi->receive(status, first, second, time);
+    GUI::updateAllGuis();
+#endif
+}
+
+void DspFaust::setAndroidMidiOutput(bool open)
+{
+#if MIDI_SUPPORT
+    fAndroidMidi->setOutputOpen(open);
+#endif
+}
+
+int DspFaust::takeAndroidMidiOutput()
+{
+#if MIDI_SUPPORT
+    return fAndroidMidi->takeOutput();
+#else
+    return 0;
+#endif
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_DspFaust_DspFaustMidi_receive(JNIEnv*, jclass, jlong ptr, jint status,
+                                      jint first, jint second, jlong nanos)
+{
+    reinterpret_cast<DspFaust*>(ptr)->receiveAndroidMidi(status, first, second, nanos * 1e-9);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_DspFaust_DspFaustMidi_setOutputOpen(JNIEnv*, jclass, jlong ptr, jboolean open)
+{
+    reinterpret_cast<DspFaust*>(ptr)->setAndroidMidiOutput(open);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_DspFaust_DspFaustMidi_takeOutput(JNIEnv*, jclass, jlong ptr)
+{
+    return reinterpret_cast<DspFaust*>(ptr)->takeAndroidMidiOutput();
+}
+#endif
 
 void DspFaust::initFrame(){
 

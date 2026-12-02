@@ -148,6 +148,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
     private boolean bindingsReady;
     private int screenTouch = -1;
 
+    private AndroidMidiConnection midiConnection;
+
     String oscAddress;
     int oscInPort;
     int oscOutPort;
@@ -1452,6 +1454,7 @@ private void resetParams() {
 @Override
     protected void onPause() {
         Log.d("Faust", "onPause");
+        if (midiConnection != null) midiConnection.setActive(false);
         foreground = false;
         shcuiHandler.removeCallbacks(refreshShcui);
         if (shcuiControls != null) shcuiControls.setActive(false);
@@ -1519,6 +1522,7 @@ private void resetParams() {
         loadDefaultParams();
 
         }
+        if (midiConnection != null) midiConnection.setActive(dspFaust.isRunning());
         resumeSensors();
         }
     }
@@ -1938,6 +1942,26 @@ private void resetParams() {
             page.addView(oscSet);
         }
 
+        if (dspFaust != null && dspFaust.getMIDIIsOn()) {
+            addSectionTitle(page, "MIDI");
+            if (android.os.Build.VERSION.SDK_INT >= 23
+                    && getPackageManager().hasSystemFeature(PackageManager.FEATURE_MIDI)) {
+                Button midiDevices = makeSmallButton("MIDI Devices", Color.argb(200, 40, 100, 100));
+                midiDevices.setOnClickListener(v -> {
+                    if (midiConnection == null) {
+                        midiConnection = new AndroidMidiConnection(this, dspFaust);
+                        midiConnection.setActive(foreground && dspFaust.isRunning());
+                    }
+                    midiConnection.showDevices();
+                });
+                midiDevices.setLayoutParams(new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                page.addView(midiDevices);
+            } else {
+                addGrayNote(page, "This device does not provide Android MIDI.");
+            }
+        }
+
         // ── Audio info ────────────────────────────────────────────
         addSectionTitle(page, "Audio");
         addGrayNote(page, "Sample Rate: " + SR + " Hz    Buffer: " + blockSize + " frames");
@@ -2074,6 +2098,10 @@ private void resetParams() {
 @Override
     public void onDestroy() {
         Log.d("Faust", "onDestroy");
+        if (midiConnection != null) {
+            midiConnection.close();
+            midiConnection = null;
+        }
 
         shcuiHandler.removeCallbacks(refreshShcui);
         if (shcuiControls != null) shcuiControls.setActive(false);
@@ -2098,6 +2126,10 @@ private void resetParams() {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
                                            @NonNull int[] grantResults) {
 
+        if (requestCode == AndroidMidiConnection.PERMISSION_REQUEST && midiConnection != null) {
+            midiConnection.onPermissionsResult(grantResults);
+            return;
+        }
         if (AUDIO_ECHO_REQUEST != requestCode) {
             super.onRequestPermissionsResult(requestCode, permissions, grantResults);
             return;
