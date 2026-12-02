@@ -105,6 +105,19 @@ before the host edit and 0.00953949 after it. It also verified old-link
 rejection and runtime cleanup. The device tests used an injected pairing
 link and scoped lab CA. Camera and speaker listening need separate checks.
 
+The direct Max path passed a second two-device run on 2026-12-02.
+The same prepared DSP generated both phone projects and the saved Max
+project. Two `*~ 0.5` objects inserted in its output wiring were present
+in the published patch. Max 9 ran that patch, and the generated native
+apps joined its HTTPS room as Left (iPhone SE) and Right (Huawei).
+While Huawei held Hold R, the original iPhone Right bargraph read
+0.018451. Switching Huawei to Home while holding brought the iPhone
+readout down to 0.00015001, below the 0.001 test floor. The iPhone then
+operated Left and disconnected successfully. XCUITest passed. The
+bargraph reflects Faust MSP feedback upstream of the added output gain.
+This run used an injected pairing link and measured the meter rather than
+the speakers.
+
 ## Pair and play
 
 - Start an upstream-compatible Faust Relay host with HTTPS and a certificate
@@ -264,8 +277,8 @@ sample.
 
 ## Next implementation
 
-- Repeat the complete Terminal export and two-device flow with a direct
-  Max host. Check the device camera and speaker routes in both Remote modes.
+- Check camera pairing and speaker output in both modes using the
+  generated mobile apps and the editable Server and Max projects.
 - Test bidirectional native Android OSC while Local + Remote is connected.
 - Repeat the iPhone SE lifecycle check in Local + Remote while Hold is still
   pressed. The Remote Only automation covers pressing Home after releasing Hold.
