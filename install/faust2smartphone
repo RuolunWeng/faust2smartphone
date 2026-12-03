@@ -26,6 +26,16 @@ fi
 
 . faustpath
 
+SMARTPHONE_ASSETS="$FAUSTLIB"
+CHECKOUT_INSTALL="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [ -d "$CHECKOUT_INSTALL/smartphone" ] && [ -d "$CHECKOUT_INSTALL/api-allen" ] &&
+   [ -f "$CHECKOUT_INSTALL/faust2api_a" ]; then
+	SMARTPHONE_ASSETS="$CHECKOUT_INSTALL"
+	faust2api_a() {
+		bash "$CHECKOUT_INSTALL/faust2api_a" "$@"
+	}
+fi
+
 # change if you want to get the log of what's happening
 # LOG="/dev/stdout"
 LOG="/dev/null"
@@ -249,8 +259,8 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 		if [ $ANDROID -eq 1 ]; then
 			echo "Creating a new Android project in $BUILDDIR" > $LOG
 			echo "option==$OPTIONS" > $LOG
-			cp -r $FAUSTLIB/smartphone/android/* "$BUILDDIR"
-			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/android"/* "$BUILDDIR"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/compile" "$CURRENTFOLDER"
 
 			# change 'faust' with real *APPNAME
 			PLATFORM=$(uname)
@@ -310,7 +320,7 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 
 		elif [ $ANDROIDMOTION -eq 1 ]; then
 			echo "Creating a new Android project for smartSOLO in $BUILDDIR" > $LOG
-			cp -r $FAUSTLIB/smartphone/android-motion/* "$BUILDDIR"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/android-motion"/* "$BUILDDIR"
 			if [ "$REMOTEONLY" -eq 1 ]; then
 				remote_src="$BUILDDIR/app/src/remoteOnly"
 				[ -f "$remote_src/AndroidManifest.xml" ] || {
@@ -322,9 +332,9 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 					perl -pi -e 's/\Qcom.allensmartfaust.faustapi\E/$ENV{SHC_REMOTE_PACKAGE}/g' {} +
 				touch "$BUILDDIR/app/remote-only.enabled"
 			fi
-			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/compile" "$CURRENTFOLDER"
 			if [ $CUEMANAGER -eq 1 ]; then
-			cp -r $FAUSTLIB/smartphone/cueAndroid/* "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/cueAndroid"/* "$CURRENTFOLDER"
 		  fi
 			# change 'faust' with real *APPNAME
 			PLATFORM=$(uname)
@@ -346,8 +356,8 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 
 		elif [ $ANDROIDPLUGIN -eq 1 ]; then
 			echo "Creating a new Android project for Faust Plugin in $BUILDDIR" > $LOG
-			cp -r $FAUSTLIB/smartphone/android-plugin/* "$BUILDDIR"
-			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/android-plugin"/* "$BUILDDIR"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/compile" "$CURRENTFOLDER"
 			# change 'faustapi' with real *APPNAME
 			PLATFORM=$(uname)
 
@@ -406,23 +416,23 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 
 		elif [ $IOS -eq 1 ]; then
 			echo "Creating a new iOS project in $BUILDDIR" > $LOG
-			cp -r $FAUSTLIB/smartphone/iOS/* "$BUILDDIR"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/iOS"/* "$BUILDDIR"
 			cp -r $FAUSTLIB/osclib/faust $BUILDDIR/osclib
 			cp -r $FAUSTLIB/osclib/oscpack $BUILDDIR/osclib
-			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/compile" "$CURRENTFOLDER"
 			sed -i '' 's,$(TARGET_NAME),'$APPNAME',g' $BUILDDIR/iOS.xcodeproj/project.pbxproj
 			sed -i '' 's,com.AllenSmartFaust,com.AllenSmartFaust.'$APPNAME',g' $BUILDDIR/IOS.xcodeproj/project.pbxproj
 		elif [ $IOSPLUGIN -eq 1 ]; then
 			echo "Creating a new iOS FAUST PLUGIN project in $BUILDDIR" > $LOG
-			cp -r $FAUSTLIB/smartphone/iOS-plugin/* "$BUILDDIR"
-			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/iOS-plugin"/* "$BUILDDIR"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/compile" "$CURRENTFOLDER"
 			cp -r $FAUSTLIB/osclib/faust $BUILDDIR/osclib
 			cp -r $FAUSTLIB/osclib/oscpack $BUILDDIR/osclib
 			sed -i '' 's,$(TARGET_NAME),'$APPNAME',g' $BUILDDIR/iOS.xcodeproj/project.pbxproj
 			sed -i '' 's,com.AllenSmartFaust,com.AllenSmartFaust.'$APPNAME',g' $BUILDDIR/IOS.xcodeproj/project.pbxproj
 		elif [ $IOSMOTION -eq 1 ]; then
 			echo "Creating a new iOS project with motion support in $BUILDDIR" > $LOG
-			cp -r $FAUSTLIB/smartphone/iOS-motion/* "$BUILDDIR"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/iOS-motion"/* "$BUILDDIR"
 			if [ "$REMOTEONLY" -eq 1 ]; then
 				plist="$APPFOLDER/Info.plist"
 				/usr/libexec/PlistBuddy \
@@ -433,9 +443,9 @@ if [ $REUSE -eq 0 ] || [ ! -d "$BUILDDIR" ]; then
 			fi
 			cp -r $FAUSTLIB/osclib/faust $BUILDDIR/osclib
 			cp -r $FAUSTLIB/osclib/oscpack $BUILDDIR/osclib
-			cp -r $FAUSTLIB/smartphone/compile "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/compile" "$CURRENTFOLDER"
 			if [ $CUEMANAGER -eq 1 ]; then
-			cp -r $FAUSTLIB/smartphone/cueiOS/* "$CURRENTFOLDER"
+			cp -r "$SMARTPHONE_ASSETS/smartphone/cueiOS"/* "$CURRENTFOLDER"
 			fi
 			sed -i '' 's,$(TARGET_NAME),'$APPNAME',g' $BUILDDIR/iOS.xcodeproj/project.pbxproj
 			sed -i '' 's,com.AllenSmartFaust,com.AllenSmartFaust.'$APPNAME',g' $BUILDDIR/IOS.xcodeproj/project.pbxproj
@@ -592,7 +602,7 @@ if [ "$ANDROIDMOTION" = "1" ] || [ "$IOSMOTION" = "1" ]; then
         MOTION_DSP=DefaultMotionDSPAndroid.h
     fi
     MOTION_CPP="$MOTION_DIR/DspFaustMotion.cpp"
-    MOTION_ARCH="$FAUSTLIB/api-allen/motion"
+    MOTION_ARCH="$SMARTPHONE_ASSETS/api-allen/motion"
     # Rebuild the bundled default with the same Faust headers as the main DSP.
     # Reusing a project also preserves an explicitly supplied custom motion DSP.
     if [ "$CHANGELIB" = "1" ] || [ ! -f "$MOTION_CPP" ] ||

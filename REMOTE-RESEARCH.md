@@ -64,19 +64,26 @@ Use the Faust Remote lab to expand and stamp your source once. Give each
 platform its own working directory because both exports use the DSP
 filename for the generated project directory.
 
+For a development checkout, call its exporter directly as shown below.
+It uses the checkout's mobile templates and generator while the installed
+Faust compiler still supplies the compiler, headers and OSC source files.
+This lets you try a branch alongside an existing system installation.
+
 ```sh
+exporter=/absolute/path/to/faust2smartphone/install/faust2smartphone
 mkdir -p "$work/prepared" "$work/android" "$work/ios"
 node "$lab/prepare-active-piece.mjs" "$source_dsp" "$work/prepared" MotionLab
 prepared="$work/prepared/MotionLabHost.dsp"
 for platform in android ios; do
   cp "$prepared" "$work/$platform/TerminalMotion.dsp"
 done
-(cd "$work/android" && faust2smartphone -androidmotion -remoteonly -oscall TerminalMotion.dsp)
-(cd "$work/ios" && faust2smartphone -iosmotion -remoteonly TerminalMotion.dsp)
-faust2smartphone -remotehost create "$remote_tools" --dsp "$prepared" --project "$work/host"
+(cd "$work/android" && bash "$exporter" -androidmotion -remoteonly -oscall TerminalMotion.dsp)
+(cd "$work/ios" && bash "$exporter" -iosmotion -remoteonly TerminalMotion.dsp)
+bash "$exporter" -remotehost create "$remote_tools" --dsp "$prepared" --project "$work/host"
 ```
 
-Build the Android project with `./gradlew :app:assembleDebug` using JDK 11.
+Build the Android project using JDK 11. On macOS, use
+`JAVA_HOME=$(/usr/libexec/java_home -v 11) ./gradlew :app:assembleDebug`.
 For a physical iOS device, build the `FaustAPI` scheme with
 `xcodebuild -project iOS.xcodeproj -scheme FaustAPI -configuration Debug -destination 'generic/platform=iOS' build`
 and use your Apple Development signing settings. Install the resulting APK
