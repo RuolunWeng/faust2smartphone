@@ -414,6 +414,17 @@ elif [ $ANDROIDMOTION -eq 1 ]; then
             OSC_THREADS="$BUILDDIR/app/osclib/faust/src/threads/pthreads_impl.cpp"
             sed 's/^#ifndef android$/#ifndef __ANDROID__/' "$OSC_THREADS" > "$OSC_THREADS.tmp"
             mv "$OSC_THREADS.tmp" "$OSC_THREADS"
+            # OSC reflection can run on Android's UI thread. Never wait for
+            # UDP send-buffer space on that thread.
+            OSC_SOCKET="$BUILDDIR/app/osclib/oscpack/ip/posix/UdpSocket.cpp"
+            sed -E 's/(sendto\([[:space:]]*socket_,[[:space:]]*data,[[:space:]]*size,[[:space:]]*)0([[:space:]]*,)/\1MSG_DONTWAIT\2/' \
+                "$OSC_SOCKET" > "$OSC_SOCKET.tmp" || exit 1
+            if ! grep -Eq 'sendto\(.*MSG_DONTWAIT' "$OSC_SOCKET.tmp"; then
+                rm -f "$OSC_SOCKET.tmp"
+                echo "Could not enable nonblocking sends in Android Motion OSC." >&2
+                exit 1
+            fi
+            mv "$OSC_SOCKET.tmp" "$OSC_SOCKET" || exit 1
             ;;
     esac
     ANDROID_MOTION_SOUNDFILE=false

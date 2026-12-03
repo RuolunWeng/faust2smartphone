@@ -299,6 +299,13 @@ class ShcAudioEngine : public MyFaustPolyEngine
 public:
     ShcAudioEngine(dsp* processor, audio* driver) : MyFaustPolyEngine(processor, driver) {}
 
+#if ANDROID_DRIVER && OSCCTRL
+    void setMotionParamValue(const char* address, float value)
+    {
+        fAPIUI.setParamValue(address, value);
+    }
+#endif
+
     template <typename Parameter>
     void setParamValue(Parameter parameter, float value)
     {
@@ -809,50 +816,33 @@ void DspFaust::initFrame(){
     }
 
 
-    void  DspFaust::sendMotion()  {
-
-        //        for (int i=0; i< paramsMotionNum; i++) {
-        //            if (paramsOn[i]) {
-        //                for (int j=0; j< paramsAddressList[i].size(); j++) {
-        //                    setParamValue(paramsAddressList[i][j].c_str(), fDSPFAUSTMOTION->getOutput(i));
-        //                }
-        //
-        //            }
-        //        }
-                for (int i = 0; i < paramsMotionNum; i++) {
-                    if (paramsOn[i]) {
-                        for (int j = 0; j < paramsAddressList[i].size(); j++) {
-                            // Get the parameter address
-                            const char* paramAddress = paramsAddressList[i][j].c_str();
-
-                            // Get the min and max values for this parameter
-                            float paramMin = getParamMin(paramAddress);
-                            float paramMax = getParamMax(paramAddress);
-
-                            // Get the output value and scale it
-                            float outputValue = fDSPFAUSTMOTION->getOutput(i);
-                            float normalizedValue;
-
-                            // Check if outputValue is in the range [-1, 1] or [0, 1]
-                            if (MapUI::endsWith(paramsKeys[i],"raw")) {
-                                // Scale [-1, 1] range to [paramMin, paramMax]
-                                // Normalize outputValue from [-1, 1] to [0, 1]
-                                normalizedValue = (outputValue + 1.0f) / 2.0f;
-                            } else {
-                                // Already in the range [0, 1], use directly
-                                normalizedValue = outputValue;
-                            }
-
-                            // Scale the normalized value to the [paramMin, paramMax] range
-                            float scaledValue = paramMin + (normalizedValue * (paramMax - paramMin));
-                            // Set the scaled value to the parameter
-                            setParamValue(paramAddress, scaledValue);
-
-                        }
-                    }
-                }
-
+void DspFaust::sendMotion()
+{
+    for (int i = 0; i < paramsMotionNum; ++i) {
+        if (!paramsOn[i]) continue;
+        float value = fDSPFAUSTMOTION->getOutput(i);
+        if (MapUI::endsWith(paramsKeys[i], "raw")) {
+            value = (value + 1.0f) / 2.0f;
+        }
+        for (const auto& address : paramsAddressList[i]) {
+            const char* path = address.c_str();
+            float min = getParamMin(path);
+            float max = getParamMax(path);
+            float scaled = min + value * (max - min);
+#if ANDROID_DRIVER && OSCCTRL
+            fPolyEngine->setMotionParamValue(path, scaled);
+#else
+            setParamValue(path, scaled);
+#endif
+        }
     }
+
+#if ANDROID_DRIVER && OSCCTRL
+    // Reflect the whole sensor frame once. OSCUI flushes the resulting bundle
+    // as part of the GUI update, alongside MIDI and the polyphonic controls.
+    if (isRunning()) GUI::updateAllGuis();
+#endif
+}
 
 
     void DspFaust::motionRender(float m1,float m2,float m3,float m4,float m5,float m6,float m7,float m8,float m9){
@@ -952,12 +942,13 @@ void DspFaust::initFrame(){
     fDSPFAUSTMOTION->render();
 
     sendMotion();
-        
+
+#if !(ANDROID_DRIVER && OSCCTRL)
 #if OSCCTRL
     fOSCUI->endBundle();
 #endif
-    
     GUI::updateAllGuis();
+#endif
 
 }
 
