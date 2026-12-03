@@ -84,7 +84,7 @@ public actor RemoteRelay {
             try await send(["token": pairing.token, "role": "remote", "id": id], to: task, framed: false)
             guard try await receiveText(from: task) == "ok" else { throw RemoteFailure.refused }
             try await send(["type": "hello", "v": 1, "id": id, "token": pairing.token, "mode": "bi"], to: task)
-            let welcome = try await receiveFrame(from: task)
+            let welcome = try await receiveWelcome(from: task)
             if welcome.type == "reject" { throw RemoteFailure.refused }
             guard socket === task, welcome.type == "welcome", welcome.v == 1, welcome.mode == "bi",
                   let json = welcome.json, let input = welcome.inputs, let output = welcome.outputs,
@@ -149,7 +149,6 @@ public actor RemoteRelay {
                     close()
                     return .disconnected
                 case "chunk":
-                    // Large snapshots need the version 1 chunk assembler before rollout.
                     throw RemoteFailure.incompatibleHost
                 default:
                     continue
@@ -220,10 +219,25 @@ public actor RemoteRelay {
         return text
     }
 
-    private func receiveFrame(from task: URLSessionWebSocketTask) async throws -> Frame {
+    private func receiveFrameData(from task: URLSessionWebSocketTask) async throws -> Data {
         let text = try await receiveText(from: task)
         guard let prefix = text.first, prefix == "c" || prefix == "s" else { throw RemoteFailure.invalidMessage }
-        return try JSONDecoder().decode(Frame.self, from: Data(text.dropFirst().utf8))
+        return Data(text.dropFirst().utf8)
+    }
+
+    private func receiveFrame(from task: URLSessionWebSocketTask) async throws -> Frame {
+        try await JSONDecoder().decode(Frame.self, from: receiveFrameData(from: task))
+    }
+
+    private func receiveWelcome(from task: URLSessionWebSocketTask) async throws -> Frame {
+        var assembler = RelayWelcomeChunks()
+        while socket === task {
+            let data = try await receiveFrameData(from: task)
+            if let welcome = try assembler.accept(data) {
+                return try JSONDecoder().decode(Frame.self, from: welcome)
+            }
+        }
+        throw RemoteFailure.closed
     }
 
     private struct Frame: Decodable {
@@ -261,5 +275,77 @@ public actor RemoteRelay {
             indices = type == "out" ? try fields.decodeIfPresent([Int].self, forKey: .i) : nil
             value = try fields.decodeIfPresent(Double.self, forKey: .value)
         }
+    }
+}
+
+struct RelayWelcomeChunks {
+    private struct Header: Decodable { let type: String }
+    private struct Chunk: Decodable { let id: Int; let part: Int; let of: Int }
+    private static let payloadKey = try! NSRegularExpression(pattern: #"[{,]\s*"data"\s*:\s*""#)
+    private static let maxLength = 4 * 1024 * 1024
+    private var encoded = Data([34])
+    private var id: Int?
+    private var count = 0
+    private var next = 0
+
+    mutating func accept(_ data: Data) throws -> Data? {
+        let decoder = JSONDecoder()
+        let text = String(decoding: data, as: UTF8.self)
+        let payload = try Self.escapedPayload(in: text)
+        var header = data
+        if let payload {
+            // Some Foundation versions validate every string before decoding
+            // fields. Hide a possible split surrogate in the chunk body.
+            header = Data(text.utf8[..<payload.startIndex])
+            header.append(contentsOf: text.utf8[payload.endIndex...])
+        }
+        guard try decoder.decode(Header.self, from: header).type == "chunk" else {
+            guard id == nil else { throw RemoteFailure.invalidMessage }
+            return data
+        }
+        let chunk = try decoder.decode(Chunk.self, from: header)
+        guard let payload, !payload.isEmpty,
+              (0...9_007_199_254_740_991).contains(chunk.id),
+              (1...4096).contains(chunk.of), (0..<chunk.of).contains(chunk.part)
+        else { throw RemoteFailure.invalidMessage }
+        if id == nil && chunk.part == 0 {
+            id = chunk.id
+            count = chunk.of
+        }
+        guard id == chunk.id, count == chunk.of, next == chunk.part else {
+            throw RemoteFailure.invalidMessage
+        }
+
+        // Relay splits the original JSON by UTF-16 units. Join the escaped
+        // payloads before decoding a character split between two frames.
+        guard payload.count <= Self.maxLength * 6 - encoded.count else {
+            throw RemoteFailure.invalidMessage
+        }
+        encoded.append(contentsOf: payload)
+        next += 1
+        guard next == count else { return nil }
+        encoded.append(34)
+        let message = try decoder.decode(String.self, from: encoded)
+        guard message.utf16.count <= Self.maxLength else { throw RemoteFailure.invalidMessage }
+        let welcome = Data(message.utf8)
+        guard try decoder.decode(Header.self, from: welcome).type == "welcome" else {
+            throw RemoteFailure.invalidMessage
+        }
+        self = Self()
+        return welcome
+    }
+
+    private static func escapedPayload(in text: String) throws -> String.UTF8View.SubSequence? {
+        guard let match = payloadKey.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
+        else { return nil }
+        let start = String.Index(utf16Offset: NSMaxRange(match.range), in: text)
+        let tail = text.utf8[start...]
+        var escaped = false
+        for index in tail.indices {
+            let byte = tail[index]
+            if byte == 34 && !escaped { return tail[..<index] }
+            escaped = byte == 92 && !escaped
+        }
+        throw RemoteFailure.invalidMessage
     }
 }
