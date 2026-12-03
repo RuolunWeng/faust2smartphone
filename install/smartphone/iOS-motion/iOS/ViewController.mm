@@ -604,13 +604,14 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (void)activeRelayApply:(NSString *)path value:(double)value {
-    if (_audioReady && dspFaust) dspFaust->setParamValue(path.UTF8String, value);
+    if (!_remoteOnly && _audioReady && dspFaust) dspFaust->setParamValue(path.UTF8String, value);
 }
 
 - (void)activeRelayRemoteOnlyChanged:(BOOL)enabled {
     if (enabled) {
-        [self requestAudio:NO];
+        [self releasePerformanceTouches];
         _remoteOnly = YES;
+        [self requestAudio:NO];
     } else {
         [self appResignedActive:nil];
         _remoteOnly = NO;
@@ -1255,6 +1256,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         _audioReady = NO;
     }
     NSUInteger request = ++_audioRequest;
+    BOOL deactivateSession = !start && _remoteOnly;
     dispatch_async(_audioQueue, ^{
         BOOL running = NO;
         if (start) {
@@ -1266,6 +1268,12 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         } else {
             if (dspFaust->isRunning()) dspFaust->stop();
             if (dspFaustMotion->isRunning()) dspFaustMotion->stop();
+            if (deactivateSession) {
+                NSError *error = nil;
+                if (![[AVAudioSession sharedInstance] setActive:NO error:&error]) {
+                    NSLog(@"Remote Only audio session deactivation failed: %@", error);
+                }
+            }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (request != _audioRequest) return;
