@@ -1500,6 +1500,10 @@ private void resetParams() {
         return dspFaust != null && (dspFaust.isRunning() || remoteOnly());
     }
 
+    void showRemoteStatus(String message) {
+        appName.setText(message);
+    }
+
     private boolean remoteOnly() {
         return activeRemote != null && activeRemote.remoteOnly();
     }

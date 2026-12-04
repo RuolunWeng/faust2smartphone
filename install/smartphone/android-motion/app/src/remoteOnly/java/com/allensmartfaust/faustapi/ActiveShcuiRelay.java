@@ -98,7 +98,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             next.relay.connect(link);
             main.postDelayed(next.timeout, 15_000);
             main.postDelayed(next.heartbeat, 1_000);
-            report("Connecting");
+            report("Connecting…");
         } catch (IllegalArgumentException invalid) {
             next.fail("Invalid HTTPS pairing link");
         }
@@ -112,6 +112,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         main.removeCallbacks(old.timeout);
         old.relay.close();
         if (old.remoteOnlyReady) activity.resumeLocalAfterRemote();
+        activity.showRemoteStatus("Remote disconnected");
     }
 
     @Override public void write(String path, float value) {
@@ -128,7 +129,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
     }
 
     @Override public Float value(String path) {
-        return remoteOnly() ? active.values.get(path) : null;
+        return active == null ? null : active.values.get(path);
     }
 
     @Override public Float meter(String path) {
@@ -145,6 +146,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
     }
 
     private void report(String message) {
+        activity.showRemoteStatus(message);
         Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
     }
 
@@ -272,6 +274,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
                 values.put(path, (float) value);
                 return;
             }
+            if (!group.isEmpty() && !group.equals(c.group) && c.remoteEnabled) values.put(path, (float) value);
             if (!allowed(c) || "button".equals(c.type) || c.padLayout != null) return;
             if (path.endsWith("_X") || path.endsWith("_Y")) {
                 LocalRemoteInstrument.Control pad = controls.get(path.substring(0, path.length() - 2));

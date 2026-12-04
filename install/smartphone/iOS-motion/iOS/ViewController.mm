@@ -196,7 +196,7 @@ static NSArray<NSString *> *SHCUITokens(NSString *metadata) {
 }
 
 - (float)shcuiValue:(NSString *)path {
-    NSNumber *remote = _remoteOnly ? [_activeRelay value:path] : nil;
+    NSNumber *remote = [_activeRelay value:path];
     return remote ? remote.floatValue : dspFaust->getParamValue(path.UTF8String);
 }
 
@@ -572,7 +572,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         [choice addAction:[UIAlertAction actionWithTitle:@"Disconnect Remote" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self releasePerformanceTouches];
             [_activeRelay close];
-            [self displayTitle];
+            [self activeRelayStatus:@"Remote disconnected"];
             [self.myCustomSettingView removeFromSuperview];
             self.myCustomSettingView = nil;
         }]];
@@ -1196,7 +1196,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 - (void)appEnteredBackground:(NSNotification *)notification {
     if (_activeRelay.isOpen) {
         [_activeRelay close];
-        [self displayTitle];
+        [self activeRelayStatus:@"Remote disconnected"];
     }
     [self requestAudio:NO];
 }

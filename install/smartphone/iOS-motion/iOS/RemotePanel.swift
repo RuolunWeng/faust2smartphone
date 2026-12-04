@@ -223,6 +223,9 @@ final class ActiveShcuiRelay: NSObject {
             session.values[path] = bounded
             return
         }
+        if let group = session.scope?.group, group != control.group, control.remoteEnabled {
+            session.values[path] = bounded
+        }
         guard allowed(session, path) != nil, control.type != "button", control.padLayout == nil else { return }
         if path.hasSuffix("_X") || path.hasSuffix("_Y"),
            session.controls[String(path.dropLast(2))]?.padLayout != nil { return }
