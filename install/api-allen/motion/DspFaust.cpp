@@ -136,6 +136,43 @@ static bool ios_read_file_to_memory(const std::string& path, std::vector<uint8_t
 #include "DspFaustMotion.h"
 #include "DspFaust.h"
 
+#if IOS_DRIVER
+// The legacy Core Audio interruption handler can restart its Audio Unit
+// independently of the controller. Keep the local DSP silent at render time.
+class ShcRemoteAudioGate : public decorator_dsp
+{
+    const std::atomic<bool>& fMuted;
+
+    void silence(int count, FAUSTFLOAT** outputs)
+    {
+        for (int channel = 0; channel < getNumOutputs(); ++channel) {
+            std::fill_n(outputs[channel], count, FAUSTFLOAT(0));
+        }
+    }
+
+public:
+    ShcRemoteAudioGate(dsp* processor, const std::atomic<bool>& muted)
+        : decorator_dsp(processor), fMuted(muted) {}
+
+    ShcRemoteAudioGate* clone() override
+    {
+        return new ShcRemoteAudioGate(fDSP->clone(), fMuted);
+    }
+
+    void compute(int count, FAUSTFLOAT** inputs, FAUSTFLOAT** outputs) override
+    {
+        if (fMuted.load(std::memory_order_relaxed)) silence(count, outputs);
+        else fDSP->compute(count, inputs, outputs);
+    }
+
+    void compute(double timestamp, int count, FAUSTFLOAT** inputs, FAUSTFLOAT** outputs) override
+    {
+        if (fMuted.load(std::memory_order_relaxed)) silence(count, outputs);
+        else fDSP->compute(timestamp, count, inputs, outputs);
+    }
+};
+#endif
+
 class ShcAudioEngine : public MyFaustPolyEngine
 {
 public:
@@ -178,7 +215,11 @@ DspFaust::DspFaust(DspFaustMotion *dspFaustMotion, int sample_rate, int buffer_s
 
     fDSPFAUSTMOTION = dspFaustMotion;
     
-    init(new mydsp(),driver);
+#if IOS_DRIVER
+    init(new ShcRemoteAudioGate(new mydsp(), fLocalAudioMuted), driver);
+#else
+    init(new mydsp(), driver);
+#endif
 
     
 
@@ -282,6 +323,11 @@ void DspFaust::stop(){
 #endif
 
     fPolyEngine->stop();
+}
+
+void DspFaust::setLocalAudioMuted(bool muted)
+{
+    fLocalAudioMuted.store(muted, std::memory_order_relaxed);
 }
 
 bool DspFaust::isRunning(){

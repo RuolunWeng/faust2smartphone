@@ -611,6 +611,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     if (enabled) {
         [self releasePerformanceTouches];
         _remoteOnly = YES;
+        dspFaust->setLocalAudioMuted(true);
         [self requestAudio:NO];
     } else {
         [self appResignedActive:nil];
@@ -633,6 +634,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (void)activeRelayStatus:(NSString *)message {
+    if (_activeRelay.sessionStatus) _titleApp.text = _activeRelay.sessionStatus;
+    else [self displayTitle];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 
@@ -1278,6 +1281,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (request != _audioRequest) return;
             _audioReady = running && [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+            if (_audioReady && !_remoteOnly) dspFaust->setLocalAudioMuted(false);
             if ((_audioReady || _remoteOnly) && UIApplication.sharedApplication.applicationState == UIApplicationStateActive)
                 [self resumeMotionAndGUI];
         });

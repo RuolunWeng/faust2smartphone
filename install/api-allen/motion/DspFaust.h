@@ -20,6 +20,8 @@
 #ifndef __api_motion__
 #define __api_motion__
 
+#include <atomic>
+
 
 //===============API Reference==============
 //==========================================
@@ -62,6 +64,7 @@ public:
     // Returns `true` if audio is running.
     //--------------------------------------------------------
     bool isRunning();
+    void setLocalAudioMuted(bool muted);
 
     //--------`long keyOn(int pitch, int velocity)`-----------
     // Instantiate a new polyphonic voice. This method can
@@ -478,6 +481,7 @@ public:
     float getRotationMatrix(int,int);
 
 private:
+    std::atomic<bool> fLocalAudioMuted{false};
     ShcAudioEngine *fPolyEngine;
     OSCUI *fOSCUI;
     SoundUI* fSoundInterface;
