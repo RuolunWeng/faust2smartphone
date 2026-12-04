@@ -205,7 +205,7 @@ final class ActiveShcuiRelay: NSObject {
                     case .disconnected: self.end(next, message: "Remote disconnected"); return
                     }
                 }
-            } catch { self?.end(next, message: "Remote session unavailable") }
+            } catch { self?.end(next, message: connectionMessage(error)) }
         }
     }
 
@@ -291,6 +291,31 @@ final class ActiveShcuiRelay: NSObject {
         }
         if session.remoteOnly, session.scope != nil { delegate?.activeRelayRemoteOnlyChanged(false) }
         if let message { delegate?.activeRelayStatus(message) }
+    }
+}
+
+private func connectionMessage(_ error: Error) -> String {
+    if let urlError = error as? URLError {
+        let cause: String
+        switch urlError.code {
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
+            cause = "TLS failed. Check certificate trust on this device."
+        case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
+            cause = "Host unreachable. Allow Local Network for this app in Settings and check Wi-Fi."
+        case .timedOut, .cancelled:
+            cause = "Handshake timed out. Check that the Relay is running."
+        default:
+            cause = "Connection failed. Check the host and pairing link."
+        }
+        return "Session unavailable (\(urlError.code.rawValue)) · " + cause
+    }
+    switch error as? RemoteFailure {
+    case .refused: return "Relay refused the session. Scan the latest host QR."
+    case .handshakeTimedOut: return "Connection timed out. Check Local Network access, Wi-Fi, and the Relay host."
+    case .incompatibleHost: return "The host description is incompatible with this prototype."
+    case .invalidMessage: return "Invalid Relay message."
+    default: return "Session unavailable. Check host and protocol version."
     }
 }
 
@@ -486,7 +511,7 @@ private final class RemotePanel: UIViewController {
             } catch {
                 if let self, self.relay === client {
                     self.disconnect()
-                    self.status.text = (error as? LocalInstrumentError)?.message ?? self.connectionMessage(error)
+                    self.status.text = (error as? LocalInstrumentError)?.message ?? connectionMessage(error)
                 }
             }
         }
@@ -500,31 +525,6 @@ private final class RemotePanel: UIViewController {
             guard let self, self.relay === client else { return }
             self.disconnect()
             self.status.text = message
-        }
-    }
-
-    private func connectionMessage(_ error: Error) -> String {
-        if let urlError = error as? URLError {
-            let cause: String
-            switch urlError.code {
-            case .serverCertificateUntrusted, .serverCertificateHasBadDate,
-                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
-                cause = "TLS failed. Check certificate trust on this device."
-            case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
-                cause = "Host unreachable. Allow Local Network for this app in Settings and check Wi-Fi."
-            case .timedOut, .cancelled:
-                cause = "Handshake timed out. Check that the Relay is running."
-            default:
-                cause = "Connection failed. Check the host and pairing link."
-            }
-            return "Session unavailable (\(urlError.code.rawValue)) · " + cause
-        }
-        switch error as? RemoteFailure {
-        case .refused: return "Relay refused the session. Scan the latest host QR."
-        case .handshakeTimedOut: return "Connection timed out. Check Local Network access, Wi-Fi, and the Relay host."
-        case .incompatibleHost: return "The host description is incompatible with this prototype."
-        case .invalidMessage: return "Invalid Relay message."
-        default: return "Session unavailable. Check host and protocol version."
         }
     }
 

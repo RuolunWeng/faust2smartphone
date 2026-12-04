@@ -572,6 +572,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         [choice addAction:[UIAlertAction actionWithTitle:@"Disconnect Remote" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self releasePerformanceTouches];
             [_activeRelay close];
+            [self displayTitle];
             [self.myCustomSettingView removeFromSuperview];
             self.myCustomSettingView = nil;
         }]];
@@ -634,8 +635,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (void)activeRelayStatus:(NSString *)message {
-    if (_activeRelay.sessionStatus) _titleApp.text = _activeRelay.sessionStatus;
-    else [self displayTitle];
+    _titleApp.text = message;
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 
@@ -1194,7 +1194,10 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (void)appEnteredBackground:(NSNotification *)notification {
-    [_activeRelay close];
+    if (_activeRelay.isOpen) {
+        [_activeRelay close];
+        [self displayTitle];
+    }
     [self requestAudio:NO];
 }
 
