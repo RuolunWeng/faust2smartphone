@@ -572,7 +572,6 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         [choice addAction:[UIAlertAction actionWithTitle:@"Disconnect Remote" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             [self releasePerformanceTouches];
             [_activeRelay close];
-            [self activeRelayStatus:@"Remote disconnected"];
             [self.myCustomSettingView removeFromSuperview];
             self.myCustomSettingView = nil;
         }]];
@@ -617,13 +616,6 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
     } else {
         [self appResignedActive:nil];
         _remoteOnly = NO;
-        for (CustomButton *button in self.customTabView.customButtons) {
-            if (button.enumValues.count || button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
-                [self refreshStyledInput:button];
-            } else if (![button.customButtonType hasSuffix:@"bargraph"]) {
-                [self sendValueToTouchUI:button];
-            }
-        }
         if (!_audioInterrupted && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
             [self requestAudio:YES];
         }
@@ -636,6 +628,15 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 
 - (void)activeRelayStatus:(NSString *)message {
     _titleApp.text = message;
+    if (!_activeRelay.isOpen && dspFaust) {
+        for (CustomButton *button in self.customTabView.customButtons) {
+            if (button.enumValues.count || button.usesKnob || [button.customButtonType isEqual:@"nentry"]) {
+                [self refreshStyledInput:button];
+            } else if (![button.customButtonType hasSuffix:@"bargraph"]) {
+                [self sendValueToTouchUI:button];
+            }
+        }
+    }
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
 }
 
@@ -1194,10 +1195,7 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
 }
 
 - (void)appEnteredBackground:(NSNotification *)notification {
-    if (_activeRelay.isOpen) {
-        [_activeRelay close];
-        [self activeRelayStatus:@"Remote disconnected"];
-    }
+    [_activeRelay close];
     [self requestAudio:NO];
 }
 

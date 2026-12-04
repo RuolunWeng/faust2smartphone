@@ -275,7 +275,7 @@ final class ActiveShcuiRelay: NSObject {
 
     @objc func close() {
         guard let session = active else { return }
-        end(session, message: nil)
+        end(session, message: "Remote disconnected")
     }
 
     private func end(_ session: Session, message: String?) {
