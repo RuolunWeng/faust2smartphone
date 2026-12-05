@@ -16,11 +16,10 @@ faust2smartphone is an actively maintained, long-running research and
 open-source development project. Maintenance follows changes in Faust, iOS,
 Android, native audio APIs, sensor interfaces, and mobile build toolchains.
 
-The current release is **1.102**. It includes SHCUI V1 on Android and iOS
+The current release is **1.104**. It includes SHCUI V1 on Android and iOS
 Motion, with common control, canvas, and motion-reference behavior. The iOS
-Motion template supports iOS 15 and later. This release fixes Android Motion
-builds with `-oscall` and `-oscalias` by compiling OSC from the installed Faust
-sources during the app build.
+Motion template supports iOS 15 and later. Both Motion templates support
+USB and BLE MIDI devices with `-midi`, including simultaneous OSC.
 
 This is a mixed-license repository: original faust2smartphone code is covered
 by the root BSD 3-Clause License, while Faust/GRAME and other third-party or
@@ -56,7 +55,7 @@ and follow the installation instruction on its [Github](https://github.com/grame
 
 `   sudo make install`
 
-Run `faust2smartphone -v` to verify that the installed version is `1.102`.
+Run `faust2smartphone -v` to verify that the installed version is `1.104`.
 
 
 
@@ -298,10 +297,48 @@ NOTA: an altenative way to setRef of motion.lib, Faust UI "/setref_rota" need to
 trigsetRef = button("setref_rota[osc:/setRef][SHCUI: Master setRef 50 0 50 25 0 0 255 255]");
 ```
 
+#### Android Motion MIDI
+
+Generate a fresh project with `-midi`. For example, copy
+[`shcui-midi-motion.dsp`](tests/fixtures/shcui-midi-motion.dsp) to a working
+directory as `MidiMotionTest.dsp`, then run:
+
+```sh
+faust2smartphone -androidmotion -midi -oscalias MidiMotionTest.dsp
+```
+
+This template builds with Android SDK Platform 33. On Android 6.0 or later
+with system MIDI support, open **Settings → MIDI Devices**. Plug in a
+class-compliant USB MIDI device through OTG, or choose **Scan for BLE MIDI**
+and select the external device. One connected device is used at a time.
+The app uses its first available port in each direction. After unplugging
+or losing the BLE connection, reopen the device picker to reconnect.
+
+The test patch accepts MIDI notes and maps CC 7 to the **Level** slider.
+Move that slider to send CC 7 back through the selected MIDI port.
+`-oscall` and `-oscalias` can be used with `-midi`.
+
+#### iOS Motion MIDI devices
+
+Use the same test patch as on Android, then export it with MIDI and the
+OSC alias enabled.
+
+```sh
+faust2smartphone -iosmotion -midi -oscalias MidiMotionTest.dsp
+```
+
+In **Settings → MIDI Devices**, the app lists the CoreMIDI inputs and outputs.
+Choose **Scan for BLE MIDI** to discover and connect a Bluetooth MIDI device.
+For USB MIDI with a Mac, connect the iPhone and click **Enable** on the iPhone
+row in **Audio MIDI Setup → Audio Devices**. The app automatically reconnects
+to available CoreMIDI ports as they change while it is running.
+
+Test **Level** with MIDI CC 7 on channel 1 and OSC `/level`.
+
 #### SHCUI V1 styles
 
-faust2smartphone **1.102** generates Android and iOS Motion projects at app
-version **1.102** (build **4**). Both templates support the SHCUI V1 controls
+faust2smartphone **1.104** generates Android and iOS Motion projects at app
+version **1.104** (build **6**). Both templates support the SHCUI V1 controls
 below. The iOS Motion template targets iOS 15 or later.
 
 [SHC_UI.dsp](examples/2_Motion_Mode/SHC_UI.dsp) is the source from SHCdyna's

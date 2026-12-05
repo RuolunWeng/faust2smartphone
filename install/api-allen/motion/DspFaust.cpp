@@ -128,9 +128,20 @@ static bool ios_read_file_to_memory(const std::string& path, std::vector<uint8_t
 // Interface
 //**************************************************************
 
-#if MIDI_SUPPORT
+#if MIDI_SUPPORT && ANDROID_DRIVER
+#include <array>
+#include <mutex>
+#include "faust/gui/MidiUI.h"
+#elif MIDI_SUPPORT
+#if IOS_DRIVER
+#include <mutex>
+#endif
 #include "faust/midi/rt-midi.h"
 #include "faust/midi/RtMidi.cpp"
+#endif
+
+#if ANDROID_DRIVER
+#include <jni.h>
 #endif
 
 #include "DspFaustMotion.h"
@@ -173,10 +184,164 @@ public:
 };
 #endif
 
+#if MIDI_SUPPORT && ANDROID_DRIVER
+class AndroidMidiHandler final : public midi_handler {
+    std::mutex mutex;
+    std::array<int, 512> messages{};
+    size_t readIndex = 0;
+    size_t count = 0;
+    bool outputOpen = false;
+
+    void send(int status, int first = 0, int second = 0)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!outputOpen || count == messages.size()) return;
+        messages[(readIndex + count) % messages.size()] =
+            status | ((first & 127) << 8) | ((second & 127) << 16);
+        ++count;
+    }
+
+public:
+    void receive(int status, int first, int second, double time)
+    {
+        if (status >= 0xf8) {
+            handleSync(time, status);
+        } else {
+            const int type = status & 0xf0;
+            const int channel = status & 0x0f;
+            if (type == MIDI_PROGRAM_CHANGE || type == MIDI_AFTERTOUCH) {
+                handleData1(time, type, channel, first);
+            } else {
+                handleData2(time, type, channel, first, second);
+            }
+        }
+    }
+
+    void setOutputOpen(bool open)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        outputOpen = open;
+        readIndex = count = 0;
+    }
+
+    void stopMidi() override { setOutputOpen(false); }
+
+    int takeOutput()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!count) return 0;
+        const int message = messages[readIndex];
+        readIndex = (readIndex + 1) % messages.size();
+        --count;
+        return message;
+    }
+
+    MapUI* keyOn(int channel, int pitch, int velocity) override
+    {
+        send(MIDI_NOTE_ON | channel, pitch, velocity);
+        return nullptr;
+    }
+
+    void keyOff(int channel, int pitch, int velocity) override
+    { send(MIDI_NOTE_OFF | channel, pitch, velocity); }
+
+    void ctrlChange(int channel, int control, int value) override
+    { send(MIDI_CONTROL_CHANGE | channel, control, value); }
+
+    void keyPress(int channel, int pitch, int value) override
+    { send(MIDI_POLY_AFTERTOUCH | channel, pitch, value); }
+
+    void chanPress(int channel, int value) override
+    { send(MIDI_AFTERTOUCH | channel, value); }
+
+    void progChange(int channel, int value) override
+    { send(MIDI_PROGRAM_CHANGE | channel, value); }
+
+    void pitchWheel(int channel, int value) override
+    { send(MIDI_PITCH_BEND | channel, value, value >> 7); }
+
+    void startSync(double) override { send(MIDI_START); }
+    void stopSync(double) override { send(MIDI_STOP); }
+    void clock(double) override { send(MIDI_CLOCK); }
+};
+#endif
+
+
+#if MIDI_SUPPORT && IOS_DRIVER
+// RtMidi replaces its port vectors when the device list changes. Skip
+// sending during that transition, including sends triggered by callbacks.
+class MotionIOSMidiHandler final : public rt_midi {
+    std::recursive_mutex ports;
+
+    template <typename Send>
+    void ifPortsReady(Send send)
+    {
+        std::unique_lock<std::recursive_mutex> lock(ports, std::try_to_lock);
+        if (lock.owns_lock()) send();
+    }
+
+public:
+    bool startMidi() override
+    {
+        std::lock_guard<std::recursive_mutex> lock(ports);
+        return rt_midi::startMidi();
+    }
+
+    void stopMidi() override
+    {
+        std::lock_guard<std::recursive_mutex> lock(ports);
+        rt_midi::stopMidi();
+    }
+
+    MapUI* keyOn(int channel, int pitch, int velocity) override
+    {
+        ifPortsReady([&] { rt_midi::keyOn(channel, pitch, velocity); });
+        return nullptr;
+    }
+
+    void keyOff(int channel, int pitch, int velocity) override
+    { ifPortsReady([&] { rt_midi::keyOff(channel, pitch, velocity); }); }
+
+    void keyPress(int channel, int pitch, int value) override
+    { ifPortsReady([&] { rt_midi::keyPress(channel, pitch, value); }); }
+
+    void chanPress(int channel, int value) override
+    { ifPortsReady([&] { rt_midi::chanPress(channel, value); }); }
+
+    void ctrlChange(int channel, int control, int value) override
+    { ifPortsReady([&] { rt_midi::ctrlChange(channel, control, value); }); }
+
+    void progChange(int channel, int value) override
+    { ifPortsReady([&] { rt_midi::progChange(channel, value); }); }
+
+    void pitchWheel(int channel, int value) override
+    { ifPortsReady([&] { rt_midi::pitchWheel(channel, value); }); }
+
+    void startSync(double date) override
+    { ifPortsReady([&] { rt_midi::startSync(date); }); }
+
+    void stopSync(double date) override
+    { ifPortsReady([&] { rt_midi::stopSync(date); }); }
+
+    void clock(double date) override
+    { ifPortsReady([&] { rt_midi::clock(date); }); }
+
+    void sysEx(double date, std::vector<unsigned char>& message) override
+    { ifPortsReady([&] { rt_midi::sysEx(date, message); }); }
+};
+#endif
+
 class ShcAudioEngine : public MyFaustPolyEngine
 {
 public:
     ShcAudioEngine(dsp* processor, audio* driver) : MyFaustPolyEngine(processor, driver) {}
+
+#if ANDROID_DRIVER && OSCCTRL
+    void setMotionParamValue(const char* address, float value)
+    {
+        fAPIUI.setParamValue(address, value);
+    }
+#endif
 
     template <typename Parameter>
     void setParamValue(Parameter parameter, float value)
@@ -274,7 +439,15 @@ void DspFaust::init(dsp* mono_dsp,audio* driver){
 #endif
 
 #if MIDI_SUPPORT
+#if ANDROID_DRIVER
+    fAndroidMidi = new AndroidMidiHandler();
+    fMidiUI = new MidiUI(fAndroidMidi);
+#elif IOS_DRIVER
+    fIOSMidi = new MotionIOSMidiHandler();
+    fMidiUI = new MidiUI(fIOSMidi);
+#else
     fMidiUI = new MidiUI(new rt_midi());
+#endif
 	fPolyEngine->buildUserInterface(fMidiUI);
 #endif
 
@@ -295,6 +468,11 @@ DspFaust::~DspFaust(){
 
 #if MIDI_SUPPORT
     delete fMidiUI;
+#if ANDROID_DRIVER
+    delete fAndroidMidi;
+#elif IOS_DRIVER
+    delete fIOSMidi;
+#endif
 #endif
 
 }
@@ -536,6 +714,15 @@ bool DspFaust::getOSCIsOn() {
 #endif
 }
 
+void DspFaust::reconnectMIDIPorts()
+{
+#if MIDI_SUPPORT && IOS_DRIVER
+    fMidiUI->stop();
+    allNotesOff();
+    fMidiUI->run();
+#endif
+}
+
 bool DspFaust::getMIDIIsOn() {
 #if MIDI_SUPPORT
     return true;
@@ -543,6 +730,52 @@ bool DspFaust::getMIDIIsOn() {
     return false;
 #endif
 }
+
+#if ANDROID_DRIVER
+void DspFaust::receiveAndroidMidi(int status, int first, int second, double time)
+{
+#if MIDI_SUPPORT
+    if (!isRunning()) return;
+    fAndroidMidi->receive(status, first, second, time);
+    GUI::updateAllGuis();
+#endif
+}
+
+void DspFaust::setAndroidMidiOutput(bool open)
+{
+#if MIDI_SUPPORT
+    fAndroidMidi->setOutputOpen(open);
+#endif
+}
+
+int DspFaust::takeAndroidMidiOutput()
+{
+#if MIDI_SUPPORT
+    return fAndroidMidi->takeOutput();
+#else
+    return 0;
+#endif
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_DspFaust_DspFaustMidi_receive(JNIEnv*, jclass, jlong ptr, jint status,
+                                      jint first, jint second, jlong nanos)
+{
+    reinterpret_cast<DspFaust*>(ptr)->receiveAndroidMidi(status, first, second, nanos * 1e-9);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_DspFaust_DspFaustMidi_setOutputOpen(JNIEnv*, jclass, jlong ptr, jboolean open)
+{
+    reinterpret_cast<DspFaust*>(ptr)->setAndroidMidiOutput(open);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_DspFaust_DspFaustMidi_takeOutput(JNIEnv*, jclass, jlong ptr)
+{
+    return reinterpret_cast<DspFaust*>(ptr)->takeAndroidMidiOutput();
+}
+#endif
 
 void DspFaust::initFrame(){
 
@@ -629,50 +862,33 @@ void DspFaust::initFrame(){
     }
 
 
-    void  DspFaust::sendMotion()  {
-
-        //        for (int i=0; i< paramsMotionNum; i++) {
-        //            if (paramsOn[i]) {
-        //                for (int j=0; j< paramsAddressList[i].size(); j++) {
-        //                    setParamValue(paramsAddressList[i][j].c_str(), fDSPFAUSTMOTION->getOutput(i));
-        //                }
-        //
-        //            }
-        //        }
-                for (int i = 0; i < paramsMotionNum; i++) {
-                    if (paramsOn[i]) {
-                        for (int j = 0; j < paramsAddressList[i].size(); j++) {
-                            // Get the parameter address
-                            const char* paramAddress = paramsAddressList[i][j].c_str();
-
-                            // Get the min and max values for this parameter
-                            float paramMin = getParamMin(paramAddress);
-                            float paramMax = getParamMax(paramAddress);
-
-                            // Get the output value and scale it
-                            float outputValue = fDSPFAUSTMOTION->getOutput(i);
-                            float normalizedValue;
-
-                            // Check if outputValue is in the range [-1, 1] or [0, 1]
-                            if (MapUI::endsWith(paramsKeys[i],"raw")) {
-                                // Scale [-1, 1] range to [paramMin, paramMax]
-                                // Normalize outputValue from [-1, 1] to [0, 1]
-                                normalizedValue = (outputValue + 1.0f) / 2.0f;
-                            } else {
-                                // Already in the range [0, 1], use directly
-                                normalizedValue = outputValue;
-                            }
-
-                            // Scale the normalized value to the [paramMin, paramMax] range
-                            float scaledValue = paramMin + (normalizedValue * (paramMax - paramMin));
-                            // Set the scaled value to the parameter
-                            setParamValue(paramAddress, scaledValue);
-
-                        }
-                    }
-                }
-
+void DspFaust::sendMotion()
+{
+    for (int i = 0; i < paramsMotionNum; ++i) {
+        if (!paramsOn[i]) continue;
+        float value = fDSPFAUSTMOTION->getOutput(i);
+        if (MapUI::endsWith(paramsKeys[i], "raw")) {
+            value = (value + 1.0f) / 2.0f;
+        }
+        for (const auto& address : paramsAddressList[i]) {
+            const char* path = address.c_str();
+            float min = getParamMin(path);
+            float max = getParamMax(path);
+            float scaled = min + value * (max - min);
+#if ANDROID_DRIVER && OSCCTRL
+            fPolyEngine->setMotionParamValue(path, scaled);
+#else
+            setParamValue(path, scaled);
+#endif
+        }
     }
+
+#if ANDROID_DRIVER && OSCCTRL
+    // Reflect the whole sensor frame once. OSCUI flushes the resulting bundle
+    // as part of the GUI update, alongside MIDI and the polyphonic controls.
+    if (isRunning()) GUI::updateAllGuis();
+#endif
+}
 
 
     void DspFaust::motionRender(float m1,float m2,float m3,float m4,float m5,float m6,float m7,float m8,float m9){
@@ -772,12 +988,13 @@ void DspFaust::initFrame(){
     fDSPFAUSTMOTION->render();
 
     sendMotion();
-        
+
+#if !(ANDROID_DRIVER && OSCCTRL)
 #if OSCCTRL
     fOSCUI->endBundle();
 #endif
-    
     GUI::updateAllGuis();
+#endif
 
 }
 

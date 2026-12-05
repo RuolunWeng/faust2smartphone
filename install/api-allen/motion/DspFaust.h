@@ -30,6 +30,8 @@ class ShcAudioEngine;
 class OSCUI;
 class SoundUI;
 class MidiUI;
+class AndroidMidiHandler;
+class MotionIOSMidiHandler;
 class DspFaustMotion;
 class audio;
 class dsp;
@@ -450,6 +452,13 @@ public:
     // Returns MIDI is ON or OFF.
     //--------------------------------------------------------
     bool getMIDIIsOn();
+    void reconnectMIDIPorts();
+
+#ifdef __ANDROID__
+    void receiveAndroidMidi(int status, int first, int second, double time);
+    void setAndroidMidiOutput(bool open);
+    int takeAndroidMidiOutput();
+#endif
 
     //----`void motionRender(float m11, float m12, float m13, float m21, float m22, float m23, float m31, float m32, float m33)`-----
     // Calul the Rotaiton matrix value
@@ -486,6 +495,10 @@ private:
     OSCUI *fOSCUI;
     SoundUI* fSoundInterface;
     MidiUI *fMidiUI;
+    MotionIOSMidiHandler* fIOSMidi = nullptr;
+#ifdef __ANDROID__
+    AndroidMidiHandler* fAndroidMidi = nullptr;
+#endif
     DspFaustMotion *fDSPFAUSTMOTION;
 
     void init(dsp* mono_dsp,audio* driver);
