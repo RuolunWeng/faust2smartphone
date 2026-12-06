@@ -226,9 +226,13 @@ final class ActiveShcuiRelay: NSObject {
         if let group = session.scope?.group, group != control.group, control.remoteEnabled {
             session.values[path] = bounded
         }
-        guard allowed(session, path) != nil, control.type != "button", control.padLayout == nil else { return }
-        if path.hasSuffix("_X") || path.hasSuffix("_Y"),
-           session.controls[String(path.dropLast(2))]?.padLayout != nil { return }
+        let pad = path.hasSuffix("_X") || path.hasSuffix("_Y")
+            ? session.controls[String(path.dropLast(2))] : control
+        if let pad, pad.padLayout != nil {
+            if control.remoteEnabled && pad.remoteEnabled { session.values[path] = bounded }
+            return
+        }
+        guard allowed(session, path) != nil, control.type != "button" else { return }
         delegate?.activeRelayApply(path, value: bounded)
     }
 
@@ -243,7 +247,7 @@ final class ActiveShcuiRelay: NSObject {
     @objc func gesture(_ path: String, value: Double) {
         guard let session = active, allowed(session, path) != nil, Float(value).isFinite else { return }
         guard session.pending.count < 256 else { end(session, message: "Remote connection could not keep up"); return }
-        if session.remoteOnly { session.values[path] = value }
+        if session.remoteOnly || session.values[path] != nil { session.values[path] = value }
         session.pending.append((path, value))
         guard session.sender == nil else { return }
         session.sender = Task { [weak self, weak session] in

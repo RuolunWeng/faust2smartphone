@@ -119,7 +119,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         Session session = active;
         if (session != null && session.current() && session.writable.contains(path) &&
                 session.allowed(session.controls.get(path))) {
-            if (session.remoteOnlyReady) session.values.put(path, value);
+            if (session.remoteOnlyReady || session.values.containsKey(path)) session.values.put(path, value);
             session.relay.set(path, value);
         }
     }
@@ -275,11 +275,13 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
                 return;
             }
             if (!group.isEmpty() && !group.equals(c.group) && c.remoteEnabled) values.put(path, (float) value);
-            if (!allowed(c) || "button".equals(c.type) || c.padLayout != null) return;
-            if (path.endsWith("_X") || path.endsWith("_Y")) {
-                LocalRemoteInstrument.Control pad = controls.get(path.substring(0, path.length() - 2));
-                if (pad != null && pad.padLayout != null) return;
+            LocalRemoteInstrument.Control pad = path.endsWith("_X") || path.endsWith("_Y")
+                    ? controls.get(path.substring(0, path.length() - 2)) : c;
+            if (pad != null && pad.padLayout != null) {
+                if (c.remoteEnabled && pad.remoteEnabled) values.put(path, (float) value);
+                return;
             }
+            if (!allowed(c) || "button".equals(c.type)) return;
             dsp.setParamValue(path, (float) value);
         }
 
