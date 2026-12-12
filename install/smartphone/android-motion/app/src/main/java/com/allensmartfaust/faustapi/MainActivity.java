@@ -252,7 +252,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                              WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        if (Build.VERSION.SDK_INT >= 23 && !isRecordPermissionGranted()) {
+        if (Build.VERSION.SDK_INT >= 23 && com.DspFaust.DspAudioInput.channelCount() > 0
+                && !isRecordPermissionGranted()) {
             requestRecordPermission();
             return;
         }

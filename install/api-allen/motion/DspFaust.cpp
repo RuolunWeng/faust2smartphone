@@ -764,6 +764,15 @@ Java_com_DspFaust_DspFaustMidi_receive(JNIEnv*, jclass, jlong ptr, jint status,
     reinterpret_cast<DspFaust*>(ptr)->receiveAndroidMidi(status, first, second, nanos * 1e-9);
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_DspFaust_DspAudioInput_channelCount(JNIEnv*, jclass)
+{
+    dsp* instrument = new mydsp();
+    const int channels = instrument->getNumInputs();
+    delete instrument;
+    return channels;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_DspFaust_DspFaustMidi_setOutputOpen(JNIEnv*, jclass, jlong ptr, jboolean open)
 {
