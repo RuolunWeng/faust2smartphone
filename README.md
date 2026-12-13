@@ -16,7 +16,7 @@ faust2smartphone is an actively maintained, long-running research and
 open-source development project. Maintenance follows changes in Faust, iOS,
 Android, native audio APIs, sensor interfaces, and mobile build toolchains.
 
-The current release is **1.104**. It includes SHCUI V1 on Android and iOS
+The Remote release candidate is **1.200**. It includes SHCUI V1 on Android and iOS
 Motion, with common control, canvas, and motion-reference behavior. The iOS
 Motion template supports iOS 15 and later. Both Motion templates support
 USB and BLE MIDI devices with `-midi`, including simultaneous OSC.
@@ -55,7 +55,7 @@ and follow the installation instruction on its [Github](https://github.com/grame
 
 `   sudo make install`
 
-Run `faust2smartphone -v` to verify that the installed version is `1.104`.
+Run `faust2smartphone -v` to verify that the installed version is `1.200`.
 
 
 
@@ -337,8 +337,8 @@ Test **Level** with MIDI CC 7 on channel 1 and OSC `/level`.
 
 #### SHCUI V1 styles
 
-faust2smartphone **1.104** generates Android and iOS Motion projects at app
-version **1.104** (build **6**). Both templates support the SHCUI V1 controls
+faust2smartphone **1.200** generates Android and iOS Motion projects at app
+version **1.200** (build **7**). Both templates support the SHCUI V1 controls
 below. The iOS Motion template targets iOS 15 or later.
 
 [SHC_UI.dsp](examples/2_Motion_Mode/SHC_UI.dsp) is the source from SHCdyna's
