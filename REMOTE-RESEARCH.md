@@ -127,8 +127,10 @@ the speakers.
 
 ## Pair and play
 
-- Start an upstream-compatible Faust Relay host with HTTPS and a certificate
-  trusted by the phone. In **Setting → Remote**, choose **Remote Only** and scan the host's
+- Start an upstream-compatible Faust Relay host with HTTPS. With 1.201 build 9,
+  Desktop LAN Server QR links can include a SHA-256 public-key fingerprint.
+  For links without a fingerprint, use a certificate trusted by the phone.
+  In **Setting → Remote**, choose **Remote Only** and scan the host's
   QR or paste its HTTPS pairing link. Allow camera access for scanning and local
   network access for a LAN host when iOS prompts.
 - With a matching prepared DSP, **Remote Only** uses the original
@@ -146,9 +148,11 @@ the speakers.
   tapping **Disconnect**, or moving the app to the background ends the Relay
   connection. The host releases held gates when the connection ends. Return
   to the panel and scan a current pairing QR to rejoin.
-- TLS uses system trust. If iOS reports a trust error, check that the phone
-  trusts the host's certificate chain and that the certificate covers the
-  address in the QR.
+- A LAN Server QR with an `spki` fingerprint binds the connection to that
+  server key. Both native clients reject malformed or incorrect fingerprints.
+  The Desktop certificate must cover the address in the QR. If a trust error
+  occurs, scan the current code displayed by the intended host. Links without
+  a fingerprint use the normal platform trust chain.
 
 If the first connection gives `-1009`, allow the generated app under
 **Settings → Privacy → Local Network**, then scan again. The connection waits
@@ -164,7 +168,7 @@ app's `iOS/Info.plist` and build with the **Debug** configuration:
 | `SHCLabRelayCA` | String | Base64 of the CA's public DER certificate |
 
 The scoped CA is evaluated only against that host and port. iOS still checks
-the chain, address and dates. Release builds use system trust.
+the chain, address and dates. Release builds use system trust for unpinned links.
 
 Android uses its system trust store by default. A local Debug build can use
 the Android resource overlay `app/src/debug/res/xml/remote_network_security.xml`
@@ -502,3 +506,24 @@ meter change, so bidirectional native OSC is still an acceptance item.
 
 Build and review template changes from this repository. A generated Xcode or
 Android Studio project is a test output.
+
+
+## LAN Server fingerprint regression (1.201 build 9)
+
+The native iOS and Android Relay templates accept the Desktop 1.5.1 build 3
+LAN Server QR format. The optional `spki` field contains 64 lowercase hex
+digits, is allowed once, and has to match the server certificate's
+SubjectPublicKeyInfo SHA-256 digest. The pin applies only to the corresponding
+WebSocket session. Non-pinned links retain normal platform trust; the existing
+scoped development CA remains a Debug option.
+
+For a locally published RemoteLAN example, decode the current QR into a
+temporary text file (one link per line). The two regression programs in
+`tests/RemotePairingPinTest.swift` and `tests/RemotePairingPinTest.java`
+use the actual Relay implementations, verify valid and malformed pairings,
+exercise Touch and Level, and reject a modified fingerprint and the same
+self-signed certificate without the pin. Compile the Swift test together
+with RemoteModel.swift and RemoteRelay.swift. Compile the Java test together
+with RemoteOnlyRelay.java and RelayWelcomeChunks.java, using the locked
+OkHttp 3.14.9, Okio 1.17.2 and org.json JARs. Supply the QR link via stdin.
+The two tests run on a Mac and do not require device permissions.

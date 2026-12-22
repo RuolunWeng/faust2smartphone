@@ -1,17 +1,38 @@
+import CryptoKit
 import Foundation
-#if DEBUG
 import Security
-#endif
 
-private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate {
-    #if DEBUG
+private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let pairing: RemotePairing
+
+    init(pairing: RemotePairing) { self.pairing = pairing }
+
     // This optional anchor is configured by the developer in a generated Debug app.
     // An exact host and port keep the lab CA out of other connections.
     func urlSession(
         _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
         let origin = challenge.protectionSpace
+        if let pin = pairing.publicKeyPin {
+            guard origin.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+                  let host = pairing.relayURL.host,
+                  origin.host.caseInsensitiveCompare(host) == .orderedSame,
+                  origin.port == (pairing.relayURL.port ?? 443),
+                  let trust = origin.serverTrust,
+                  let certificate = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+                  Self.matchesPin(certificate, pin: pin),
+                  SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
+                  SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
+                  SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+                  SecTrustEvaluateWithError(trust, nil) else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        #if DEBUG
         let bundle = Bundle.main
         guard origin.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let host = bundle.object(forInfoDictionaryKey: "SHCLabRelayHost") as? String,
@@ -33,8 +54,15 @@ private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate {
             return
         }
         completionHandler(.useCredential, URLCredential(trust: trust))
+        #else
+        completionHandler(.performDefaultHandling, nil)
+        #endif
     }
-    #endif
+
+    private static func matchesPin(_ certificate: SecCertificate, pin: String) -> Bool {
+        guard let spki = relaySubjectPublicKeyInfo(SecCertificateCopyData(certificate) as Data) else { return false }
+        return SHA256.hash(data: spki).map { String(format: "%02x", $0) }.joined() == pin
+    }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask,
@@ -45,8 +73,47 @@ private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// X.509 stores the complete DER SubjectPublicKeyInfo after the subject field.
+func relaySubjectPublicKeyInfo(_ certificate: Data) -> Data? {
+    let bytes = Array(certificate)
+    func consume(_ tag: UInt8, at cursor: inout Int, end: Int) -> Range<Int>? {
+        guard cursor + 2 <= end, bytes[cursor] == tag else { return nil }
+        cursor += 1
+        let first = Int(bytes[cursor])
+        cursor += 1
+        var length = first
+        if first >= 128 {
+            let count = first & 127
+            guard (1...4).contains(count), cursor + count <= end, bytes[cursor] != 0 else { return nil }
+            length = 0
+            for byte in bytes[cursor ..< cursor + count] { length = length * 256 + Int(byte) }
+            cursor += count
+            guard length >= 128 else { return nil }
+        }
+        guard length <= end - cursor else { return nil }
+        let content = cursor ..< cursor + length
+        cursor = content.upperBound
+        return content
+    }
+
+    var cursor = 0
+    guard let outer = consume(0x30, at: &cursor, end: bytes.count), cursor == bytes.count else { return nil }
+    cursor = outer.lowerBound
+    guard let body = consume(0x30, at: &cursor, end: outer.upperBound) else { return nil }
+    cursor = body.lowerBound
+    if cursor < body.upperBound, bytes[cursor] == 0xa0 {
+        guard consume(0xa0, at: &cursor, end: body.upperBound) != nil else { return nil }
+    }
+    for tag: UInt8 in [0x02, 0x30, 0x30, 0x30, 0x30] {
+        guard consume(tag, at: &cursor, end: body.upperBound) != nil else { return nil }
+    }
+    let start = cursor
+    guard consume(0x30, at: &cursor, end: body.upperBound) != nil else { return nil }
+    return Data(bytes[start ..< cursor])
+}
+
 public actor RemoteRelay {
-    private let session: URLSession
+    private var session: URLSession?
     private var started = false
     private var handshakeTimedOut = false
     private var socket: URLSessionWebSocketTask?
@@ -56,16 +123,17 @@ public actor RemoteRelay {
     private var outputs: [String] = []
     private var motionSequence = 0
 
-    public init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.waitsForConnectivity = true
-        session = URLSession(configuration: configuration, delegate: RelaySessionDelegate(), delegateQueue: nil)
-    }
+    public init() {}
 
     public func connect(_ pairing: RemotePairing) async throws -> RemoteSnapshot {
         try Task.checkCancellation()
         guard !started else { throw RemoteFailure.closed }
         started = true
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.waitsForConnectivity = true
+        let session = URLSession(configuration: configuration,
+                                 delegate: RelaySessionDelegate(pairing: pairing), delegateQueue: nil)
+        self.session = session
         let task = session.webSocketTask(with: pairing.relayURL)
         task.maximumMessageSize = 512 * 1024
         socket = task
@@ -179,7 +247,8 @@ public actor RemoteRelay {
         heartbeat?.cancel()
         heartbeat = nil
         socket?.cancel(with: .normalClosure, reason: nil)
-        session.invalidateAndCancel()
+        session?.invalidateAndCancel()
+        session = nil
         socket = nil
         inputs = []
         inputIndices = [:]

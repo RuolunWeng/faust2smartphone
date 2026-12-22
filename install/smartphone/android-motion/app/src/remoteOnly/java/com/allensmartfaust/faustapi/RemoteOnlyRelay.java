@@ -1,9 +1,15 @@
 package com.allensmartfaust.faustapi;
 
-import android.net.Uri;
+import java.net.URI;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
 import java.util.UUID;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.X509TrustManager;
 import java.util.concurrent.TimeUnit;
 import okhttp3.*;
 
@@ -40,37 +46,85 @@ final class RemoteOnlyRelay extends WebSocketListener {
         final Request request;
         final String token;
 
-        Pairing(Request request, String token) {
+        final String spki;
+
+        Pairing(Request request, String token, String spki) {
             this.request = request;
             this.token = token;
+            this.spki = spki;
         }
     }
 
     private static Pairing parsePairing(String link) {
         if (link == null || link.length() > 4096) throw new IllegalArgumentException("Invalid HTTPS link");
-        Uri uri = Uri.parse(link.trim());
+        URI uri = URI.create(link.trim());
         if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
                 || !("/remote/index.html".equals(uri.getPath()) || "/remote/".equals(uri.getPath()))) {
             throw new IllegalArgumentException("Invalid HTTPS link");
         }
-        String fragment = uri.getEncodedFragment();
+        String fragment = uri.getRawFragment();
         if (fragment == null || fragment.length() > 2048) throw new IllegalArgumentException();
-        Uri query = Uri.parse("https://localhost/?" + fragment);
-        if (query.getQueryParameterNames().size() != 2 || query.getQueryParameters("room").size() != 1
-                || query.getQueryParameters("token").size() != 1) throw new IllegalArgumentException();
-        String room = query.getQueryParameter("room");
-        String token = query.getQueryParameter("token");
+        HttpUrl query = HttpUrl.parse("https://localhost/?" + fragment);
+        if (query == null) throw new IllegalArgumentException("Invalid pairing fields");
+        String spki = query.queryParameter("spki");
+        if (query.queryParameterNames().contains("spki")
+                && (spki == null || !spki.matches("[0-9a-f]{64}") || query.queryParameterValues("spki").size() != 1))
+            throw new IllegalArgumentException("Invalid public key fingerprint");
+        if (query.queryParameterNames().size() != (spki == null ? 2 : 3) || query.queryParameterValues("room").size() != 1
+                || query.queryParameterValues("token").size() != 1) throw new IllegalArgumentException();
+        String room = query.queryParameter("room");
+        String token = query.queryParameter("token");
         if (room == null || !room.matches("[A-Za-z0-9_-]{1,64}") || token == null || token.isEmpty()
                 || token.length() > 256) throw new IllegalArgumentException();
-        Uri relay = uri.buildUpon().scheme("wss").path("/relay/" + room)
-                .clearQuery().fragment(null).build();
-        return new Pairing(new Request.Builder().url(relay.toString()).build(), token);
+        HttpUrl origin = HttpUrl.parse(uri.toASCIIString());
+        if (origin == null) throw new IllegalArgumentException("Invalid HTTPS link");
+        HttpUrl relay = origin.newBuilder().encodedPath("/relay/" + room)
+                .query(null).fragment(null).build();
+        return new Pairing(new Request.Builder().url(relay).build(), token, spki);
     }
 
     public void connect(String link) {
         Pairing pairing = parsePairing(link);
         token = pairing.token;
-        socket = http.newWebSocket(pairing.request, this);
+        try {
+            OkHttpClient client = pairing.spki == null ? http : pinnedClient(pairing.spki);
+            socket = client.newWebSocket(pairing.request, this);
+        } catch (GeneralSecurityException failure) {
+            failed();
+        }
+    }
+
+    private OkHttpClient pinnedClient(String spki) throws GeneralSecurityException {
+        byte[] expected = new byte[32];
+        for (int index = 0; index < expected.length; index++) {
+            expected[index] = (byte) Integer.parseInt(spki.substring(index * 2, index * 2 + 2), 16);
+        }
+        X509TrustManager trust = new X509TrustManager() {
+            @Override public void checkClientTrusted(X509Certificate[] chain, String authType)
+                    throws CertificateException {
+                throw new CertificateException("Only a scanned Remote server is trusted");
+            }
+
+            @Override public void checkServerTrusted(X509Certificate[] chain, String authType)
+                    throws CertificateException {
+                if (chain == null || chain.length != 1) throw new CertificateException("Expected the scanned server certificate");
+                X509Certificate leaf = chain[0];
+                leaf.checkValidity();
+                try {
+                    byte[] actual = MessageDigest.getInstance("SHA-256").digest(leaf.getPublicKey().getEncoded());
+                    if (!MessageDigest.isEqual(expected, actual)) throw new CertificateException("Remote server key differs");
+                    leaf.verify(leaf.getPublicKey());
+                } catch (GeneralSecurityException failure) {
+                    throw new CertificateException("Remote server certificate verification failed", failure);
+                }
+            }
+
+            @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        };
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(null, new X509TrustManager[]{trust}, null);
+        return http.newBuilder().sslSocketFactory(tls.getSocketFactory(), trust)
+                .connectionPool(new ConnectionPool()).build();
     }
 
     private void send(WebSocket ws, JSONObject frame, boolean framed) {

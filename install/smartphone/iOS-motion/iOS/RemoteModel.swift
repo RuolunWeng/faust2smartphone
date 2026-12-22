@@ -7,6 +7,7 @@ public enum RemoteFailure: Error, Equatable {
 public struct RemotePairing: Sendable {
     public let relayURL: URL
     let token: String
+    let publicKeyPin: String?
 
     public init(_ link: String) throws {
         guard var parts = URLComponents(string: link),
@@ -16,13 +17,21 @@ public struct RemotePairing: Sendable {
               let fragment = parts.percentEncodedFragment,
               fragment.utf8.count <= 2048,
               let query = URLComponents(string: "?" + fragment)?.queryItems,
-              query.count == 2,
+              Set(query.map(\.name)).count == query.count,
+              Set(query.map(\.name)).isSubset(of: ["room", "token", "spki"]),
               let room = query.first(where: { $0.name == "room" })?.value,
               let secret = query.first(where: { $0.name == "token" })?.value,
               (1...64).contains(room.utf8.count),
               room.utf8.allSatisfy(Self.isRoomByte),
               (1...256).contains(secret.utf8.count)
         else { throw RemoteFailure.invalidPairing }
+
+        let pinItem = query.first(where: { $0.name == "spki" })
+        if let pinItem {
+            guard let pin = pinItem.value, pin.utf8.count == 64,
+                  pin.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+            else { throw RemoteFailure.invalidPairing }
+        }
 
         guard parts.scheme?.lowercased() == "https" else { throw RemoteFailure.invalidPairing }
         parts.scheme = "wss"
@@ -33,6 +42,7 @@ public struct RemotePairing: Sendable {
         guard let address = parts.url else { throw RemoteFailure.invalidPairing }
         relayURL = address
         token = secret
+        publicKeyPin = pinItem?.value
     }
 
     private static func isRoomByte(_ byte: UInt8) -> Bool {
