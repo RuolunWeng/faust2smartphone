@@ -118,9 +118,17 @@ final class RemoteOnlyRelay extends WebSocketListener {
         return new Pairing(new Request.Builder().url(relay).build(), token, spki);
     }
 
-    public void connect(String link) {
+    private volatile boolean invited;
+    private boolean requestRetry;
+
+    boolean idleInvitation() { return invited; }
+
+    public void connect(String link) { connect(link, false); }
+
+    void connect(String link, boolean allowIdleRetry) {
         Pairing pairing = parsePairing(link);
         token = pairing.token;
+        requestRetry = allowIdleRetry && pairing.spki != null;
         try {
             OkHttpClient client = pairing.spki == null ? http : pinnedClient(pairing.spki);
             stage("connecting");
@@ -178,8 +186,10 @@ final class RemoteOnlyRelay extends WebSocketListener {
         try {
             if ("ok".equals(text)) {
                 if (inputs == null && !"hello".equals(phase)) stage("hello");
-                send(ws, new JSONObject().put("type", "hello").put("v", 1).put("id", id)
-                        .put("mode", "bi").put("token", token), true);
+                JSONObject hello = new JSONObject().put("type", "hello").put("v", 1).put("id", id)
+                        .put("mode", "bi").put("token", token);
+                if (requestRetry) hello.put("idleRetry", 1);
+                send(ws, hello, true);
                 return;
             }
             if (text.isEmpty() || text.length() > MAX_FRAME_BYTES
@@ -195,7 +205,9 @@ final class RemoteOnlyRelay extends WebSocketListener {
                 inputs = frame.getJSONArray("inputs");
                 if (!"joined".equals(phase)) stage("joined");
             } else if ("bye".equals(type) || "reject".equals(type) || "chunk".equals(type)) {
-                terminal("remote-protocol-end");
+                invited = requestRetry && inputs != null && "bye".equals(type)
+                        && "idle-expired-v1".equals(frame.optString("reason"));
+                terminal(invited ? "idle-expired" : "remote-protocol-end");
                 failed();
                 return;
             }

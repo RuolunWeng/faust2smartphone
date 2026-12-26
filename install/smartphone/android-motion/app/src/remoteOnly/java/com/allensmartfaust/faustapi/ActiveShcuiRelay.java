@@ -95,7 +95,8 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         Session next = new Session(dsp, motion, remoteOnly);
         active = next;
         try {
-            next.relay.connect(link);
+            if (remoteOnly && !motion) next.retryLink = link;
+            next.relay.connect(link, next.retryLink != null);
             main.postDelayed(next.timeout, 15_000);
             main.postDelayed(next.heartbeat, 1_000);
             report("Connecting…");
@@ -108,6 +109,8 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         Session old = active;
         active = null;
         if (old == null) return;
+        main.removeCallbacks(old.retry);
+        old.retryLink = null;
         main.removeCallbacks(old.heartbeat);
         main.removeCallbacks(old.timeout);
         old.relay.close();
@@ -120,6 +123,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         if (session != null && session.current() && session.writable.contains(path) &&
                 session.allowed(session.controls.get(path))) {
             if (session.remoteOnlyReady || session.values.containsKey(path)) session.values.put(path, value);
+            session.lastWrite = SystemClock.elapsedRealtime();
             session.relay.set(path, value);
         }
     }
@@ -170,6 +174,42 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         JSONArray inputs, outputs;
         String group = "";
         String status = "Connecting";
+        String retryLink, hostSession, expectedSession;
+        long lastWrite = -1;
+        boolean stopped;
+        final Runnable retry = this::retryOnce;
+
+        private void retryOnce() {
+            if (!current() || retryLink == null) return;
+            if (!activity.hasWindowFocus()) { fail("Remote disconnected"); return; }
+            String link = retryLink;
+            retryLink = null;
+            diagnostic(System.currentTimeMillis() + " 0 reconnect retry-start");
+            relay.connect(link); // New socket and ID. No further retry capability.
+            main.postDelayed(timeout, 15_000);
+            main.postDelayed(heartbeat, 1_000);
+        }
+
+        private void connectionEnded() {
+            if (!current()) return;
+            if (!relay.idleInvitation() || !remoteOnlyReady || retryLink == null || share || !remoteOnly ||
+                    hostSession == null || hostSession.isEmpty() || !activity.hasWindowFocus() ||
+                    (lastWrite >= 0 && SystemClock.elapsedRealtime() - lastWrite < 9_000)) {
+                fail("Remote disconnected");
+                return;
+            }
+            main.removeCallbacks(heartbeat);
+            main.removeCallbacks(timeout);
+            Session next = new Session(dsp, false, true);
+            next.remoteOnlyReady = true; // Keep local DSP stopped throughout the gap.
+            next.expectedSession = hostSession;
+            next.retryLink = retryLink;
+            retryLink = null;
+            active = next;
+            next.status = "Reconnecting… (1/1)";
+            report(next.status);
+            main.postDelayed(next.retry, 1_500);
+        }
         int axes;
         long lastMotion;
         final Runnable timeout = () -> { relay.timedOut(); fail("Remote connection timed out"); };
@@ -187,7 +227,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             this.remoteOnly = remoteOnly;
         }
 
-        boolean current() { return active == this && MainActivity.dspFaust == dsp && (remoteOnlyReady || dsp.isRunning()); }
+        boolean current() { return !stopped && active == this && MainActivity.dspFaust == dsp && (remoteOnlyReady || dsp.isRunning()); }
 
         boolean allowed(LocalRemoteInstrument.Control c) {
             return c != null && c.remoteEnabled && !c.motionMapped && (group.isEmpty() || group.equals(c.group));
@@ -214,6 +254,9 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
 
         private void welcome(JSONObject frame) throws JSONException {
             if (inputs != null) throw new JSONException("Repeated welcome");
+            hostSession = frame.isNull("session") ? "" : frame.getString("session");
+            if (expectedSession != null && !expectedSession.equals(hostSession))
+                throw new JSONException("Room changed");
             JSONObject host = new JSONObject(frame.getString("json"));
             JSONObject local = new JSONObject(dsp.getJSONUI());
             if (!revision.equals(LocalRemoteInstrument.revision(host)) ||
@@ -245,7 +288,9 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
                 }
             }
             if (remoteOnly) {
+                writable.clear();
                 activity.prepareRemoteOnly();
+                writable.addAll(addresses(inputs));
                 remoteOnlyReady = true;
                 activity.remoteOnlyReady();
             }
@@ -290,11 +335,26 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         }
 
         @Override public void disconnected() {
-            main.post(() -> fail("Remote disconnected"));
+            main.post(this::connectionEnded);
         }
 
         void fail(String message) {
-            if (active != this) return;
+            if (active != this || stopped) return;
+            if (remoteOnlyReady) {
+                // Stay silent until the user explicitly leaves Remote Only.
+                stopped = true;
+                main.removeCallbacks(retry);
+                main.removeCallbacks(heartbeat);
+                main.removeCallbacks(timeout);
+                retryLink = null;
+                relay.close();
+                writable.clear();
+                meters.clear();
+                values.clear();
+                status = message + " · Remote muted";
+                report(status);
+                return;
+            }
             close();
             report(message);
         }
