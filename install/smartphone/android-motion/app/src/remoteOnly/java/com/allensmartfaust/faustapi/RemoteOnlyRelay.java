@@ -17,6 +17,41 @@ final class RemoteOnlyRelay extends WebSocketListener {
     interface Listener {
         void message(JSONObject frame) throws Exception;
         void disconnected();
+        default void diagnostic(String row) {}
+    }
+
+    private final long started = System.nanoTime();
+    private int budget = 40;
+    private volatile String phase = "init";
+    private boolean ended;
+
+    private synchronized void trace(String event) {
+        if (budget <= 0 || ended) return;
+        budget--;
+        listener.diagnostic(System.currentTimeMillis() + " "
+                + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                + " " + phase + " " + event);
+    }
+
+    private void stage(String name) {
+        phase = name;
+        trace("stage");
+    }
+
+    private synchronized void terminal(String cause) {
+        trace(cause);
+        ended = true;
+    }
+
+    void timedOut() { terminal("local-pair-timeout"); }
+
+    private static String category(Throwable t) {
+        if (t instanceof java.net.SocketTimeoutException) return "socket-timeout";
+        if (t instanceof javax.net.ssl.SSLException) return "tls-error";
+        if (t instanceof java.io.EOFException) return "eof";
+        if (t instanceof java.net.ConnectException) return "connect-error";
+        if (t instanceof java.net.SocketException) return "socket-error";
+        return "transport-error";
     }
 
     private static final int MAX_FRAME_BYTES = 512 * 1024;
@@ -88,6 +123,7 @@ final class RemoteOnlyRelay extends WebSocketListener {
         token = pairing.token;
         try {
             OkHttpClient client = pairing.spki == null ? http : pinnedClient(pairing.spki);
+            stage("connecting");
             socket = client.newWebSocket(pairing.request, this);
         } catch (GeneralSecurityException failure) {
             failed();
@@ -132,6 +168,7 @@ final class RemoteOnlyRelay extends WebSocketListener {
     }
 
     @Override public void onOpen(WebSocket ws, Response response) {
+        stage("upgraded");
         try { send(ws, new JSONObject().put("role", "remote").put("id", id).put("token", token), false); }
         catch (Exception error) { failed(); }
     }
@@ -140,6 +177,7 @@ final class RemoteOnlyRelay extends WebSocketListener {
         if (closed) return;
         try {
             if ("ok".equals(text)) {
+                if (inputs == null && !"hello".equals(phase)) stage("hello");
                 send(ws, new JSONObject().put("type", "hello").put("v", 1).put("id", id)
                         .put("mode", "bi").put("token", token), true);
                 return;
@@ -155,7 +193,9 @@ final class RemoteOnlyRelay extends WebSocketListener {
             if ("welcome".equals(type)) {
                 if (frame.getInt("v") != 1 || !"bi".equals(frame.getString("mode"))) throw new IllegalArgumentException();
                 inputs = frame.getJSONArray("inputs");
+                if (!"joined".equals(phase)) stage("joined");
             } else if ("bye".equals(type) || "reject".equals(type) || "chunk".equals(type)) {
+                terminal("remote-protocol-end");
                 failed();
                 return;
             }
@@ -192,11 +232,12 @@ final class RemoteOnlyRelay extends WebSocketListener {
         } catch (Exception error) { failed(); }
     }
 
-    @Override public void onFailure(WebSocket ws, Throwable error, Response response) { failed(); }
-    @Override public void onClosed(WebSocket ws, int code, String reason) { failed(); }
-    @Override public void onClosing(WebSocket ws, int code, String reason) { ws.close(code, null); failed(); }
+    @Override public void onFailure(WebSocket ws, Throwable error, Response response) { terminal(category(error)); failed(); }
+    @Override public void onClosed(WebSocket ws, int code, String reason) { terminal("peer-closed"); failed(); }
+    @Override public void onClosing(WebSocket ws, int code, String reason) { terminal("peer-closing"); ws.close(code, null); failed(); }
 
     private void failed() {
+        terminal("protocol-or-send-error");
         if (closed) return;
         close();
         listener.disconnected();
@@ -204,6 +245,7 @@ final class RemoteOnlyRelay extends WebSocketListener {
 
     void close() {
         if (closed) return;
+        terminal("local-close");
         closed = true;
         if (socket != null) {
             socket.send("c{\"type\":\"bye\"}");

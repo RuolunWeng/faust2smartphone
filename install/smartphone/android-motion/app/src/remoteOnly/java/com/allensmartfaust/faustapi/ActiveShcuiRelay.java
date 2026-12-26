@@ -172,7 +172,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         String status = "Connecting";
         int axes;
         long lastMotion;
-        final Runnable timeout = () -> fail("Remote connection timed out");
+        final Runnable timeout = () -> { relay.timedOut(); fail("Remote connection timed out"); };
         final Runnable heartbeat = new Runnable() {
             @Override public void run() {
                 if (!current()) return;
@@ -283,6 +283,10 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             }
             if (!allowed(c) || "button".equals(c.type)) return;
             dsp.setParamValue(path, (float) value);
+        }
+
+        @Override public void diagnostic(String row) {
+            if (BuildConfig.DEBUG) android.util.Log.i("RemotePhase", row);
         }
 
         @Override public void disconnected() {
