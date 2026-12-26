@@ -5,7 +5,7 @@ import android.content.Intent;
 interface ActiveShcuiRemote {
     static ActiveShcuiRemote create(MainActivity activity) {
         try {
-            return (ActiveShcuiRemote) Class.forName(activity.getPackageName() + ".ActiveShcuiRelay")
+            return (ActiveShcuiRemote) Class.forName(ActiveShcuiRemote.class.getPackage().getName() + ".ActiveShcuiRelay")
                     .getConstructor(MainActivity.class).newInstance(activity);
         } catch (ReflectiveOperationException unavailable) {
             return null;
