@@ -105,6 +105,8 @@ final class ActiveShcuiRelay: NSObject {
         var motion: Task<Void, Never>?
         var axes = Set<Int>()
         var lastMotion: TimeInterval = 0
+        var quiet = RemoteIdleWindow()
+        var muted = false
 
         init(remoteOnly: Bool) { self.remoteOnly = remoteOnly }
     }
@@ -173,20 +175,40 @@ final class ActiveShcuiRelay: NSObject {
             delegate?.activeRelayStatus("Invalid HTTPS pairing link")
             return
         }
+        begin(pairing, revision: revision, local: local, remoteOnly: remoteOnly, share: share)
+    }
+
+    private func begin(_ pairing: RemotePairing, revision: String, local: RemoteDescriptor,
+                       remoteOnly: Bool, share: Bool, expectedSession: String? = nil) {
         let next = Session(remoteOnly: remoteOnly)
+        let retry = expectedSession != nil
+        let optIn = !retry && remoteOnly && !share && pairing.publicKeyPin != nil
+        next.muted = retry
         active = next
-        sessionStatus = "Connecting…"
-        delegate?.activeRelayStatus("Connecting…")
+        let progress = retry ? "Reconnecting… (1/1)" : "Connecting…"
+        sessionStatus = progress
+        delegate?.activeRelayStatus(progress)
         next.receiver = Task { [weak self, weak next] in
             guard let next else { return }
             do {
-                let snapshot = try await next.relay.connect(pairing)
+                if retry {
+                    try await Task.sleep(nanoseconds: 1_500_000_000)
+                    guard self?.active === next, UIApplication.shared.applicationState == .active,
+                          !Task.isCancelled else { throw CancellationError() }
+                }
+                let snapshot = try await next.relay.connect(pairing, requestIdleRetry: optIn)
+                let hostSession = await next.relay.hostSession
                 guard let self, self.active === next, !Task.isCancelled else { return }
-                guard snapshot.descriptor.revision == revision, local.matchesControls(snapshot.descriptor) else {
+                guard (!retry || expectedSession == hostSession),
+                      snapshot.descriptor.revision == revision, local.matchesControls(snapshot.descriptor) else {
                     self.end(next, message: "Remote instrument revision or controls differ")
                     return
                 }
-                if next.remoteOnly { self.delegate?.activeRelayRemoteOnlyChanged(true) }
+                if next.remoteOnly {
+                    next.muted = true
+                    self.delegate?.activeRelayRemoteOnlyChanged(true)
+                }
+                next.quiet.ready(at: ProcessInfo.processInfo.systemUptime)
                 next.scope = snapshot
                 next.controls = Dictionary(uniqueKeysWithValues: snapshot.descriptor.controls.map { ($0.address, $0) })
                 next.meters = snapshot.meters
@@ -202,7 +224,19 @@ final class ActiveShcuiRelay: NSObject {
                     case let .parameter(path, value): self.receive(next, path, value)
                     case let .meters(values):
                         if self.active === next { next.meters.merge(values) { _, latest in latest } }
-                    case .disconnected: self.end(next, message: "Remote disconnected"); return
+                    case .disconnected:
+                        let invited = await next.relay.idleInvitation
+                        guard self.active === next, !Task.isCancelled else { return }
+                        if optIn, invited, let hostSession, !hostSession.isEmpty,
+                           UIApplication.shared.applicationState == .active,
+                           next.pending.isEmpty, next.sender == nil,
+                           next.quiet.eligible(at: ProcessInfo.processInfo.systemUptime) {
+                            self.begin(pairing, revision: revision, local: local, remoteOnly: true,
+                                       share: false, expectedSession: hostSession)
+                        } else {
+                            self.end(next, message: "Remote disconnected")
+                        }
+                        return
                     }
                 }
             } catch { self?.end(next, message: connectionMessage(error)) }
@@ -245,7 +279,9 @@ final class ActiveShcuiRelay: NSObject {
     }
 
     @objc func gesture(_ path: String, value: Double) {
-        guard let session = active, allowed(session, path) != nil, Float(value).isFinite else { return }
+        guard let session = active, let control = allowed(session, path), Float(value).isFinite else { return }
+        let gate = control.type == "button" || (control.type == "checkbox" && control.padLayout != nil)
+        session.quiet.changed(path, gate: gate, value: value, at: ProcessInfo.processInfo.systemUptime)
         guard session.pending.count < 256 else { end(session, message: "Remote connection could not keep up"); return }
         if session.remoteOnly || session.values[path] != nil { session.values[path] = value }
         session.pending.append((path, value))
@@ -279,10 +315,10 @@ final class ActiveShcuiRelay: NSObject {
 
     @objc func close() {
         guard let session = active else { return }
-        end(session, message: session.scope == nil ? "Pairing cancelled" : "Remote disconnected")
+        end(session, message: session.scope == nil ? "Pairing cancelled" : "Remote disconnected", explicit: true)
     }
 
-    private func end(_ session: Session, message: String?) {
+    private func end(_ session: Session, message: String?, explicit: Bool = false) {
         guard active === session else { return }
         active = nil
         sessionStatus = nil
@@ -296,7 +332,16 @@ final class ActiveShcuiRelay: NSObject {
             await session.relay.disconnect()
             if allowance != .invalid { app.endBackgroundTask(allowance) }
         }
-        if session.remoteOnly, session.scope != nil { delegate?.activeRelayRemoteOnlyChanged(false) }
+        if session.muted && !explicit {
+            let silent = Session(remoteOnly: true)
+            silent.muted = true
+            active = silent
+            let status = (message ?? "Remote disconnected") + " · Remote muted"
+            sessionStatus = status
+            delegate?.activeRelayStatus(status)
+            return
+        }
+        if session.muted { delegate?.activeRelayRemoteOnlyChanged(false) }
         if let message { delegate?.activeRelayStatus(message) }
     }
 }

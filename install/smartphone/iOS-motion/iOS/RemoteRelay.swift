@@ -129,6 +129,9 @@ func relaySubjectPublicKeyInfo(_ certificate: Data) -> Data? {
 public actor RemoteRelay {
     private var session: URLSession?
     private var started = false
+    private var requestedRetry = false
+    private(set) var hostSession: String?
+    private(set) var idleInvitation = false
     private var pending: (id: UUID, result: CheckedContinuation<RemoteSnapshot, Error>)?
     private var handshake: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
@@ -141,8 +144,13 @@ public actor RemoteRelay {
     public init() {}
 
     public func connect(_ pairing: RemotePairing) async throws -> RemoteSnapshot {
+        try await connect(pairing, requestIdleRetry: false)
+    }
+
+    func connect(_ pairing: RemotePairing, requestIdleRetry: Bool) async throws -> RemoteSnapshot {
         try Task.checkCancellation()
         guard !started else { throw RemoteFailure.closed }
+        requestedRetry = requestIdleRetry && pairing.publicKeyPin != nil
         started = true
         let attempt = UUID()
         let configuration = URLSessionConfiguration.ephemeral
@@ -195,7 +203,9 @@ public actor RemoteRelay {
         let id = UUID().uuidString.lowercased()
         try await send(["token": pairing.token, "role": "remote", "id": id], to: task, framed: false)
         guard try await receiveText(from: task) == "ok" else { throw RemoteFailure.refused }
-        try await send(["type": "hello", "v": 1, "id": id, "token": pairing.token, "mode": "bi"], to: task)
+        var hello: [String: Any] = ["type": "hello", "v": 1, "id": id, "token": pairing.token, "mode": "bi"]
+        if requestedRetry { hello["idleRetry"] = 1 }
+        try await send(hello, to: task)
         let welcome = try await receiveWelcome(from: task)
         if welcome.type == "reject" { throw RemoteFailure.refused }
         guard socket === task, welcome.type == "welcome", welcome.v == 1, welcome.mode == "bi",
@@ -209,6 +219,7 @@ public actor RemoteRelay {
         guard Set(input).isSubset(of: known), Set(output).isSubset(of: known)
         else { throw RemoteFailure.incompatibleHost }
 
+        hostSession = welcome.session
         inputs = input
         inputIndices = Dictionary(uniqueKeysWithValues: input.enumerated().map { ($0.element, $0.offset) })
         outputs = output
@@ -253,6 +264,7 @@ public actor RemoteRelay {
                           indices.allSatisfy(outputs.indices.contains) else { throw RemoteFailure.invalidMessage }
                     return .meters(Dictionary(uniqueKeysWithValues: zip(indices.map { outputs[$0] }, values)))
                 case "bye":
+                    idleInvitation = requestedRetry && frame.reason == "idle-expired-v1" && hostSession?.isEmpty == false
                     close()
                     return .disconnected
                 case "chunk":
@@ -360,6 +372,7 @@ public actor RemoteRelay {
         let json: String?
         let group: String?
         let sensors: String?
+        let session, reason: String?
         let inputs: [String]?
         let outputs: [String]?
         let values: [Double]?
@@ -369,12 +382,14 @@ public actor RemoteRelay {
         let value: Double?
 
         private enum Key: String, CodingKey {
-            case type, v, mode, json, group, sensors, inputs, outputs, values, outputValues, i, value
+            case type, v, mode, json, group, sensors, session, reason, inputs, outputs, values, outputValues, i, value
         }
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: Key.self)
             type = try fields.decode(String.self, forKey: .type)
+            session = type == "welcome" ? try fields.decodeIfPresent(String.self, forKey: .session) : nil
+            reason = type == "bye" ? try fields.decodeIfPresent(String.self, forKey: .reason) : nil
             v = try fields.decodeIfPresent(Int.self, forKey: .v)
             mode = try fields.decodeIfPresent(String.self, forKey: .mode)
             json = try fields.decodeIfPresent(String.self, forKey: .json)

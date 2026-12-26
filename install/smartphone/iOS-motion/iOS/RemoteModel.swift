@@ -203,3 +203,24 @@ public enum RemoteEvent: Sendable {
     case meters([String: Double])
     case disconnected
 }
+
+// Only the matching-instrument Remote Only panel opts in. Keep the quiet
+// interval monotonic and independent of the relay's heartbeat timestamps.
+struct RemoteIdleWindow {
+    private var last: TimeInterval?
+    private var held = Set<String>()
+
+    mutating func ready(at now: TimeInterval) { last = now }
+
+    mutating func changed(_ path: String, gate: Bool, value: Double, at now: TimeInterval) {
+        if gate {
+            if value == 0 { held.remove(path) } else { held.insert(path) }
+        }
+        if last != nil { last = now }
+    }
+
+    func eligible(at now: TimeInterval) -> Bool {
+        guard let last, held.isEmpty else { return false }
+        return now - last >= 9
+    }
+}
