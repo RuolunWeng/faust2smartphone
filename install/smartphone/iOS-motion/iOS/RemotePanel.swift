@@ -279,7 +279,7 @@ final class ActiveShcuiRelay: NSObject {
 
     @objc func close() {
         guard let session = active else { return }
-        end(session, message: "Remote disconnected")
+        end(session, message: session.scope == nil ? "Pairing cancelled" : "Remote disconnected")
     }
 
     private func end(_ session: Session, message: String?) {
@@ -307,7 +307,7 @@ private func connectionMessage(_ error: Error) -> String {
         switch urlError.code {
         case .serverCertificateUntrusted, .serverCertificateHasBadDate,
              .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
-            cause = "TLS failed. Check certificate trust on this device."
+            return "Certificate not trusted. Rescan QR."
         case .notConnectedToInternet, .cannotConnectToHost, .cannotFindHost, .networkConnectionLost:
             cause = "Host unreachable. Allow Local Network for this app in Settings and check Wi-Fi."
         case .timedOut, .cancelled:
@@ -318,8 +318,10 @@ private func connectionMessage(_ error: Error) -> String {
         return "Session unavailable (\(urlError.code.rawValue)) · " + cause
     }
     switch error as? RemoteFailure {
+    case .fingerprintMismatch: return "Wrong fingerprint. Rescan host QR."
+    case .certificateRejected: return "Host certificate rejected. Rescan QR."
     case .refused: return "Relay refused the session. Scan the latest host QR."
-    case .handshakeTimedOut: return "Connection timed out. Check Local Network access, Wi-Fi, and the Relay host."
+    case .handshakeTimedOut: return "Timed out. Check Wi-Fi and retry."
     case .incompatibleHost: return "The host description is incompatible with this prototype."
     case .invalidMessage: return "Invalid Relay message."
     default: return "Session unavailable. Check host and protocol version."
@@ -495,7 +497,7 @@ private final class RemotePanel: UIViewController {
         relay = client
         shareAcceleration.isEnabled = false
         status.text = "Connecting… Allow Local Network if iOS asks."
-        setJoinDeadline(seconds: 27, on: client,
+        setJoinDeadline(seconds: 10, on: client,
                         message: "Relay connection timed out. Check Local Network access and Wi-Fi.")
         receiveTask = Task { [weak self] in
             do {

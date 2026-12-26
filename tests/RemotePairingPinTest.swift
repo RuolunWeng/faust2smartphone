@@ -35,7 +35,14 @@ import Foundation
             do {
                 _ = try await attempt.connect(RemotePairing(invalid))
                 preconditionFailure("Accepted " + label)
+            } catch RemoteFailure.fingerprintMismatch {
+                precondition(label == "wrong pin")
+                print("PASS Swift rejected wrong pin")
+            } catch RemoteFailure.certificateRejected {
+                precondition(label == "untrusted certificate without pin")
+                print("PASS Swift rejected " + label)
             } catch let error as URLError {
+                precondition(label == "untrusted certificate without pin")
                 precondition([.cancelled, .userCancelledAuthentication, .serverCertificateUntrusted,
                               .secureConnectionFailed].contains(error.code))
                 print("PASS Swift rejected " + label)

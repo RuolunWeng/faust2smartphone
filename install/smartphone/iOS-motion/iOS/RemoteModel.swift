@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RemoteFailure: Error, Equatable {
-    case invalidPairing, invalidMessage, incompatibleHost, refused, handshakeTimedOut, closed, unknownControl
+    case invalidPairing, invalidMessage, incompatibleHost, refused, fingerprintMismatch, certificateRejected, handshakeTimedOut, closed, unknownControl
 }
 
 public struct RemotePairing: Sendable {

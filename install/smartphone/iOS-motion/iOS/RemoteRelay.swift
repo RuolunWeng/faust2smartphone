@@ -5,7 +5,12 @@ import Security
 private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let pairing: RemotePairing
 
-    init(pairing: RemotePairing) { self.pairing = pairing }
+    private let rejected: @Sendable (RemoteFailure) -> Void
+
+    init(pairing: RemotePairing, rejected: @escaping @Sendable (RemoteFailure) -> Void) {
+        self.pairing = pairing
+        self.rejected = rejected
+    }
 
     // This optional anchor is configured by the developer in a generated Debug app.
     // An exact host and port keep the lab CA out of other connections.
@@ -20,12 +25,21 @@ private final class RelaySessionDelegate: NSObject, URLSessionTaskDelegate, @unc
                   origin.host.caseInsensitiveCompare(host) == .orderedSame,
                   origin.port == (pairing.relayURL.port ?? 443),
                   let trust = origin.serverTrust,
-                  let certificate = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
-                  Self.matchesPin(certificate, pin: pin),
-                  SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
+                  let certificate = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+                rejected(.certificateRejected)
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            guard Self.matchesPin(certificate, pin: pin) else {
+                rejected(.fingerprintMismatch)
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                return
+            }
+            guard SecTrustSetPolicies(trust, SecPolicyCreateSSL(true, host as CFString)) == errSecSuccess,
                   SecTrustSetAnchorCertificates(trust, [certificate] as CFArray) == errSecSuccess,
                   SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
                   SecTrustEvaluateWithError(trust, nil) else {
+                rejected(.certificateRejected)
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return
             }
@@ -115,7 +129,8 @@ func relaySubjectPublicKeyInfo(_ certificate: Data) -> Data? {
 public actor RemoteRelay {
     private var session: URLSession?
     private var started = false
-    private var handshakeTimedOut = false
+    private var pending: (id: UUID, result: CheckedContinuation<RemoteSnapshot, Error>)?
+    private var handshake: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
     private var heartbeat: Task<Void, Never>?
     private var inputs: [String] = []
@@ -129,56 +144,80 @@ public actor RemoteRelay {
         try Task.checkCancellation()
         guard !started else { throw RemoteFailure.closed }
         started = true
+        let attempt = UUID()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.waitsForConnectivity = true
         let session = URLSession(configuration: configuration,
-                                 delegate: RelaySessionDelegate(pairing: pairing), delegateQueue: nil)
+                                 delegate: RelaySessionDelegate(pairing: pairing) { [weak self] error in
+                                     Task { await self?.fail(attempt, error) }
+                                 }, delegateQueue: nil)
         self.session = session
         let task = session.webSocketTask(with: pairing.relayURL)
         task.maximumMessageSize = 512 * 1024
         socket = task
-        task.resume()
-        let timer = Task {
-            do { try await Task.sleep(nanoseconds: 25_000_000_000) }
+
+        // iOS 15 can leave a WebSocket send suspended after a rejected TLS challenge.
+        // Resolve the caller independently of transport completion, once per attempt.
+        let timer = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 8_000_000_000) }
             catch { return }
-            guard socket === task else { return }
-            handshakeTimedOut = true
-            task.cancel(with: .goingAway, reason: nil)
+            await self?.fail(attempt, RemoteFailure.handshakeTimedOut)
         }
         defer { timer.cancel() }
+        return try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { result in
+                pending = (attempt, result)
+                task.resume()
+                handshake = Task {
+                    do {
+                        let snapshot = try await exchange(pairing, using: task)
+                        guard pending?.id == attempt else { return }
+                        pending = nil
+                        handshake = nil
+                        result.resume(returning: snapshot)
+                    } catch { fail(attempt, error) }
+                }
+            }
+        }, onCancel: { [weak self] in
+            Task { await self?.fail(attempt, CancellationError()) }
+        })
+    }
 
-        do {
-            let id = UUID().uuidString.lowercased()
-            try await send(["token": pairing.token, "role": "remote", "id": id], to: task, framed: false)
-            guard try await receiveText(from: task) == "ok" else { throw RemoteFailure.refused }
-            try await send(["type": "hello", "v": 1, "id": id, "token": pairing.token, "mode": "bi"], to: task)
-            let welcome = try await receiveWelcome(from: task)
-            if welcome.type == "reject" { throw RemoteFailure.refused }
-            guard socket === task, welcome.type == "welcome", welcome.v == 1, welcome.mode == "bi",
-                  let json = welcome.json, let input = welcome.inputs, let output = welcome.outputs,
-                  let values = welcome.values, let meters = welcome.outputValues,
-                  input.count == values.count, output.count == meters.count,
-                  Set(input).count == input.count, Set(output).count == output.count,
-                  Set(input).isDisjoint(with: output) else { throw RemoteFailure.incompatibleHost }
-            let descriptor = try RemoteDescriptor(json: json)
-            let known = Set(descriptor.controls.map(\.address))
-            guard Set(input).isSubset(of: known), Set(output).isSubset(of: known)
-            else { throw RemoteFailure.incompatibleHost }
+    private func fail(_ attempt: UUID, _ error: Error) {
+        guard let waiting = pending, waiting.id == attempt else { return }
+        pending = nil
+        close()
+        waiting.result.resume(throwing: error)
+    }
 
-            inputs = input
-            inputIndices = Dictionary(uniqueKeysWithValues: input.enumerated().map { ($0.element, $0.offset) })
-            outputs = output
-            startHeartbeat(using: task)
-            return RemoteSnapshot(
-                descriptor: descriptor, group: welcome.group, sensors: welcome.sensors,
-                values: Dictionary(uniqueKeysWithValues: zip(input, values)),
-                meters: Dictionary(uniqueKeysWithValues: zip(output, meters))
-            )
-        } catch {
-            if socket === task { close() }
-            if handshakeTimedOut { throw RemoteFailure.handshakeTimedOut }
-            throw error
-        }
+    private func exchange(_ pairing: RemotePairing, using task: URLSessionWebSocketTask) async throws -> RemoteSnapshot {
+        try Task.checkCancellation()
+        let id = UUID().uuidString.lowercased()
+        try await send(["token": pairing.token, "role": "remote", "id": id], to: task, framed: false)
+        guard try await receiveText(from: task) == "ok" else { throw RemoteFailure.refused }
+        try await send(["type": "hello", "v": 1, "id": id, "token": pairing.token, "mode": "bi"], to: task)
+        let welcome = try await receiveWelcome(from: task)
+        if welcome.type == "reject" { throw RemoteFailure.refused }
+        guard socket === task, welcome.type == "welcome", welcome.v == 1, welcome.mode == "bi",
+              let json = welcome.json, let input = welcome.inputs, let output = welcome.outputs,
+              let values = welcome.values, let meters = welcome.outputValues,
+              input.count == values.count, output.count == meters.count,
+              Set(input).count == input.count, Set(output).count == output.count,
+              Set(input).isDisjoint(with: output) else { throw RemoteFailure.incompatibleHost }
+        let descriptor = try RemoteDescriptor(json: json)
+        let known = Set(descriptor.controls.map(\.address))
+        guard Set(input).isSubset(of: known), Set(output).isSubset(of: known)
+        else { throw RemoteFailure.incompatibleHost }
+
+        inputs = input
+        inputIndices = Dictionary(uniqueKeysWithValues: input.enumerated().map { ($0.element, $0.offset) })
+        outputs = output
+        startHeartbeat(using: task)
+        return RemoteSnapshot(
+            descriptor: descriptor, group: welcome.group, sensors: welcome.sensors,
+            values: Dictionary(uniqueKeysWithValues: zip(input, values)),
+            meters: Dictionary(uniqueKeysWithValues: zip(output, meters))
+        )
     }
 
     public func setParameter(_ address: String, to value: Double) async throws {
@@ -230,7 +269,7 @@ public actor RemoteRelay {
     }
 
     public func disconnect() async {
-        guard let task = socket else { close(); return }
+        guard let task = socket, pending == nil else { close(); return }
         heartbeat?.cancel()
         let deadline = Task {
             do { try await Task.sleep(nanoseconds: 500_000_000) }
@@ -244,6 +283,11 @@ public actor RemoteRelay {
 
     public func close() {
         started = true
+        let waiting = pending
+        pending = nil
+        handshake?.cancel()
+        handshake = nil
+        waiting?.result.resume(throwing: CancellationError())
         heartbeat?.cancel()
         heartbeat = nil
         socket?.cancel(with: .normalClosure, reason: nil)

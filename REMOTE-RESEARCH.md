@@ -155,8 +155,11 @@ the speakers.
   a fingerprint use the normal platform trust chain.
 
 If the first connection gives `-1009`, allow the generated app under
-**Settings → Privacy → Local Network**, then scan again. The connection waits
-up to 25 seconds to give iOS time to present the permission request.
+**Settings → Privacy → Local Network**, then scan again. The iOS handshake has an independent eight-second deadline. If the permission
+prompt takes longer, retry once access is granted. A mismatched fingerprint
+ends pairing immediately. Scan the current code on the intended host.
+You can also cancel an in-progress join in Setting → Remote → Disconnect Remote.
+Generate a fresh iOS build 10 export to pick up these changes.
 
 For a development LAN host with its own CA, add these values to the generated
 app's `iOS/Info.plist` and build with the **Debug** configuration:
@@ -527,3 +530,32 @@ with RemoteModel.swift and RemoteRelay.swift. Compile the Java test together
 with RemoteOnlyRelay.java and RelayWelcomeChunks.java, using the locked
 OkHttp 3.14.9, Okio 1.17.2 and org.json JARs. Supply the QR link via stdin.
 The two tests run on a Mac and do not require device permissions.
+
+### Standalone iOS pairing regression (2026-12-26)
+
+From the repository root on macOS, use a private build directory and run each
+executable with the indicated test fixture. Keep pairing links off the command
+line and out of logs.
+
+```sh
+out=$(mktemp -d)
+ios=install/smartphone/iOS-motion/iOS
+for name in RemoteHandshakeRecoveryTest RemotePairingPinTest RelayWelcomeChunksTest
+do
+  swiftc "$ios/RemoteModel.swift" "$ios/RemoteRelay.swift" "tests/$name.swift" -o "$out/$name" || exit 1
+done
+"$out/RelayWelcomeChunksTest"
+"$out/RemoteHandshakeRecoveryTest" < "$silent_link_file"
+"$out/RemotePairingPinTest" < "$remote_lan_link_file"
+```
+
+Use one HTTPS pairing link per file. For the silent fixture change only the
+port to a local TCP listener accepting and holding three sockets without
+replying. For the pin fixture use an active pinned, self-signed RemoteLAN
+room with Touch and Level and no system trust for its certificate.
+Mac results in seconds were 0.268 for task cancellation, 0.266 for close
+and 8.010 for timeout. Matching pin, release, wrong pin rejection, untrusted
+unpinned rejection and chunk assembly checks passed. On iPhone SE 15.8.8
+a fresh Remote Only FinalHost build showed distinct wrong pin, untrusted
+certificate and timeout messages, then connected in the same process via
+the secure link field. This does not test optical scanning.
