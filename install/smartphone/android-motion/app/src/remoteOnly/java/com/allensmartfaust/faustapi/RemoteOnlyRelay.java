@@ -20,13 +20,40 @@ final class RemoteOnlyRelay extends WebSocketListener {
         default void diagnostic(String row) {}
     }
 
+    // Driven by the UI thread. A held gate stays active even when no more
+    // touch callbacks arrive. Only a new welcome starts the quiet interval.
+    static final class IdleWindow {
+        private long quietSince = -1;
+        private final java.util.Set<String> pressed = new java.util.HashSet<>();
+
+        void ready(long now) { quietSince = now; }
+
+        void change(String path, boolean gate, float value, long now) {
+            if (gate) {
+                if (value == 0) pressed.remove(path);
+                else pressed.add(path);
+            }
+            if (quietSince >= 0) quietSince = now;
+        }
+
+        boolean eligible(long now) {
+            return quietSince >= 0 && pressed.isEmpty() && now - quietSince >= 9_000;
+        }
+    }
+
     private final long started = System.nanoTime();
     private int budget = 40;
     private volatile String phase = "init";
     private boolean ended;
 
+    void retrying() { trace("retry-start"); }
+
     private synchronized void trace(String event) {
-        if (budget <= 0 || ended) return;
+        if (budget <= 1 || ended) return;
+        emit(event);
+    }
+
+    private void emit(String event) {
         budget--;
         listener.diagnostic(System.currentTimeMillis() + " "
                 + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
@@ -39,8 +66,9 @@ final class RemoteOnlyRelay extends WebSocketListener {
     }
 
     private synchronized void terminal(String cause) {
-        trace(cause);
+        if (ended) return;
         ended = true;
+        emit(cause);
     }
 
     void timedOut() { terminal("local-pair-timeout"); }

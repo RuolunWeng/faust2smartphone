@@ -34,6 +34,24 @@ public final class RemoteDiagnosticTest implements RemoteOnlyRelay.Listener {
         check("local-pair-timeout");
         new RemoteOnlyRelay(this).close();
         check("local-close");
+        relay = new RemoteOnlyRelay(this);
+        for (int i = 0; i < 60; i++) relay.retrying();
+        relay.timedOut();
+        relay.close();
+        if (rows.size() != 40 || !rows.get(39).endsWith(" local-pair-timeout"))
+            throw new AssertionError("Missing terminal diagnostic");
+
+        RemoteOnlyRelay.IdleWindow window = new RemoteOnlyRelay.IdleWindow();
+        if (window.eligible(20000)) throw new AssertionError("Before welcome");
+        window.ready(20000);
+        if (window.eligible(28999) || !window.eligible(29000)) throw new AssertionError("Idle threshold");
+        window.change("a", true, 1, 30000);
+        window.change("b", true, 1, 31000);
+        window.change("a", true, 0, 32000);
+        if (window.eligible(50000)) throw new AssertionError("Second gate held");
+        window.change("b", true, 0, 51000);
+        window.change("slider", false, 1, 59000);
+        if (window.eligible(60000) || !window.eligible(68000)) throw new AssertionError("Recent change");
     }
 
     public static void main(String[] args) { new RemoteDiagnosticTest().run(); }

@@ -123,7 +123,10 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         if (session != null && session.current() && session.writable.contains(path) &&
                 session.allowed(session.controls.get(path))) {
             if (session.remoteOnlyReady || session.values.containsKey(path)) session.values.put(path, value);
-            session.lastWrite = SystemClock.elapsedRealtime();
+            LocalRemoteInstrument.Control control = session.controls.get(path);
+            boolean gate = "button".equals(control.type) ||
+                    ("checkbox".equals(control.type) && control.padLayout != null);
+            session.quiet.change(path, gate, value, SystemClock.elapsedRealtime());
             session.relay.set(path, value);
         }
     }
@@ -175,7 +178,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
         String group = "";
         String status = "Connecting";
         String retryLink, hostSession, expectedSession;
-        long lastWrite = -1;
+        final RemoteOnlyRelay.IdleWindow quiet = new RemoteOnlyRelay.IdleWindow();
         boolean stopped;
         final Runnable retry = this::retryOnce;
 
@@ -184,7 +187,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             if (!activity.hasWindowFocus()) { fail("Remote disconnected"); return; }
             String link = retryLink;
             retryLink = null;
-            diagnostic(System.currentTimeMillis() + " 0 reconnect retry-start");
+            relay.retrying();
             relay.connect(link); // New socket and ID. No further retry capability.
             main.postDelayed(timeout, 15_000);
             main.postDelayed(heartbeat, 1_000);
@@ -194,7 +197,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             if (!current()) return;
             if (!relay.idleInvitation() || !remoteOnlyReady || retryLink == null || share || !remoteOnly ||
                     hostSession == null || hostSession.isEmpty() || !activity.hasWindowFocus() ||
-                    (lastWrite >= 0 && SystemClock.elapsedRealtime() - lastWrite < 9_000)) {
+                    !quiet.eligible(SystemClock.elapsedRealtime())) {
                 fail("Remote disconnected");
                 return;
             }
@@ -298,6 +301,7 @@ public final class ActiveShcuiRelay implements ActiveShcuiRemote {
             main.removeCallbacks(timeout);
             status = (remoteOnly ? "Remote Only connected" : "Local + Remote connected")
                     + (group.isEmpty() ? "" : " · " + group);
+            quiet.ready(SystemClock.elapsedRealtime());
             report(status);
         }
 
