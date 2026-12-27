@@ -13,6 +13,11 @@ static NSDictionary *slider(NSString *path, NSArray *meta) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        NSArray *tabs = [@[@"Right", @"Extra2", @"Left", @"Extra"] sortedArrayUsingComparator:
+            ^NSComparisonResult(NSString *a, NSString *b) { return SHCCompareTabs(a, b, @"Extra2"); }];
+        assert([[tabs componentsJoinedByString:@","] isEqual:@"Extra,Left,Right,Extra2"]);
+        assert(SHCCompareTabs(@"Extra", @"Left", nil) == NSOrderedAscending);
+        assert(SHCCompareTabs(@"Extra", @"Left", @"Extra") == NSOrderedDescending);
         NSArray *items = @[
             slider(@"/x", @[@{@"SHCUI": @"Extra hslider 5 5 80 30 20 30 40 255"}]),
             slider(@"/local", @[@{@"remote": @"off"}]),

@@ -31,6 +31,11 @@ public final class ShcuiExtraPageTest {
         }
         controls.put(slider("/Pad_X")).put(slider("/Pad_Y"));
         controls.put(slider("/a/Amount")).put(slider("/b/Amount"));
+        String[] tabs = {"Right", "Extra2", "Left", "Extra"};
+        java.util.Arrays.sort(tabs, (a, b) -> ShcuiExtraPage.compareTabs(a, b, "Extra2"));
+        if (!String.join(",", tabs).equals("Extra,Left,Right,Extra2")) throw new AssertionError();
+        if (ShcuiExtraPage.compareTabs("Extra", "Left", null) >= 0 ||
+                ShcuiExtraPage.compareTabs("Extra", "Left", "Extra") <= 0) throw new AssertionError();
         String json = ui(controls);
         Map<String, String> layout = ShcuiExtraPage.plan(json);
         if (layout.size() != 2 || !layout.get("/a/Amount").startsWith("Extra2 hslider 6 4 ") ||

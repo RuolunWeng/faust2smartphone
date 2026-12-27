@@ -1,6 +1,7 @@
 // CustomTabView.m
 
 #import "CustomTabView.h"
+#import "SHCUILabelSnapshot.h"
 
 #include "SHCControlGeometry.h"
 
@@ -103,6 +104,7 @@ static char SHCControlRectKey;
 - (void)dealloc {
     [_tabScroll release];
     [_contentViews release];
+    [_generatedTabTitle release];
     [_tabButtons release];
     [_customButtons release];
     [_customBargraphs release];
@@ -141,8 +143,7 @@ static char SHCControlRectKey;
     [_tabScroll addSubview:button];
     [self.tabButtons addObject:button];
     [self.tabButtons sortUsingComparator:^NSComparisonResult(UIButton *left, UIButton *right) {
-        NSComparisonResult order = [left.currentTitle caseInsensitiveCompare:right.currentTitle];
-        return order == NSOrderedSame ? [left.currentTitle compare:right.currentTitle] : order;
+        return SHCCompareTabs(left.currentTitle, right.currentTitle, self.generatedTabTitle);
     }];
 
     contentView.frame = [self pageFrame];

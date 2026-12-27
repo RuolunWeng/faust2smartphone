@@ -113,3 +113,10 @@ static inline NSDictionary *SHCExtraPage(const char *json) {
     }
     return page;
 }
+
+static inline NSComparisonResult SHCCompareTabs(NSString *left, NSString *right, NSString *generated) {
+    BOOL a = [left isEqualToString:generated], b = [right isEqualToString:generated];
+    if (a != b) return a ? NSOrderedDescending : NSOrderedAscending;
+    NSComparisonResult order = [left caseInsensitiveCompare:right];
+    return order == NSOrderedSame ? [left compare:right] : order;
+}

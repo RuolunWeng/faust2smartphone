@@ -840,7 +840,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                     }
                 }
 
-                touchUItabView.setupTabButtons();
+                String generatedTab = extra.isEmpty() ? null : extra.values().iterator().next().split(" ", 2)[0];
+                touchUItabView.setupTabButtons(generatedTab);
                 touchUItabView.setOnSelectionChanged(() -> {
                     shcuiControls.cancelInput();
                     refreshShcuiTip();

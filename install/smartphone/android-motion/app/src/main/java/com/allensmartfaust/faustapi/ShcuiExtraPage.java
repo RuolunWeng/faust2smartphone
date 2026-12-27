@@ -16,6 +16,13 @@ final class ShcuiExtraPage {
     private final Map<String, String> rows = new LinkedHashMap<>();
     private int count;
 
+    static int compareTabs(String left, String right, String generated) {
+        boolean a = left.equals(generated), b = right.equals(generated);
+        if (a != b) return a ? 1 : -1;
+        int order = left.compareToIgnoreCase(right);
+        return order != 0 ? order : left.compareTo(right);
+    }
+
     static Map<String, String> plan(String json) {
         if (!ShcuiLabelSnapshot.boundedJson(json)) throw new IllegalArgumentException("Invalid UI size or depth");
         ShcuiExtraPage page = new ShcuiExtraPage();

@@ -888,6 +888,8 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         extra = SHCExtraPage(dspFaust->getJSONUI());
         if (!extra) NSLog(@"Extra page unavailable: invalid UI or more than four sliders");
     }
+    NSString *row = extra.allValues.firstObject;
+    self.customTabView.generatedTabTitle = [row componentsSeparatedByString:@" "].firstObject;
     // Stable partition: keep authored tabs first and retain the native parameter index.
     NSMutableArray *order = [NSMutableArray array], *additional = [NSMutableArray array];
     for (int index = 0; index < dspFaust->getParamsCount(); ++index) {

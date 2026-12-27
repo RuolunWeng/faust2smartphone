@@ -101,14 +101,17 @@ public class CustomTabView extends LinearLayout {
     }
 
     public void setupTabButtons() {
+        setupTabButtons(null);
+    }
+
+    void setupTabButtons(final String generated) {
         if (tabButtons.isEmpty()) return;
         Collections.sort(tabButtons, new Comparator<TextView>() {
             @Override
             public int compare(TextView a, TextView b) {
                 String left = a.getText().toString();
                 String right = b.getText().toString();
-                int order = left.compareToIgnoreCase(right);
-                return order != 0 ? order : left.compareTo(right);
+                return ShcuiExtraPage.compareTabs(left, right, generated);
             }
         });
         tabLayout.removeAllViews();

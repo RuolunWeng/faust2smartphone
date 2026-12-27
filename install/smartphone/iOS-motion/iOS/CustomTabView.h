@@ -36,6 +36,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIView *> *contentViews;
 @property (nonatomic, strong) NSMutableArray *tabButtons;
+@property (nonatomic, copy) NSString *generatedTabTitle;
 
 @property (nonatomic, strong) NSMutableArray *customBargraphs;
 @property (nonatomic, strong) NSMutableArray *customButtons;
