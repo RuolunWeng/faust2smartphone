@@ -883,13 +883,25 @@ CGFloat scaleBackValue(CGFloat value, CGFloat min, CGFloat max) {
         NSString *address = [NSString stringWithUTF8String:dspFaust->getParamAddress(i)];
         if (address) [addresses addObject:address];
     }
-    for(int i=0; i<dspFaust->getParamsCount(); i++){
-        const char *dataParamMotionButton = dspFaust->getMetadata(i, "SHCUI");
-        if (dataParamMotionButton && strcmp(dataParamMotionButton,"") != 0) {
-            const char *param = dataParamMotionButton;
-            // Convert the const char* parameter to an NSString
-            NSString *paramMetaString = [NSString stringWithUTF8String:param];
-
+    NSDictionary *extra = @{};
+    if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"SHCRemoteOnlyEnabled"] boolValue]) {
+        extra = SHCExtraPage(dspFaust->getJSONUI());
+        if (!extra) NSLog(@"Extra page unavailable: invalid UI or more than four sliders");
+    }
+    // Stable partition: keep authored tabs first and retain the native parameter index.
+    NSMutableArray *order = [NSMutableArray array], *additional = [NSMutableArray array];
+    for (int index = 0; index < dspFaust->getParamsCount(); ++index) {
+        NSString *path = [NSString stringWithUTF8String:dspFaust->getParamAddress(index)];
+        if (!path) continue;
+        [(extra[path] ? additional : order) addObject:@(index)];
+    }
+    [order addObjectsFromArray:additional];
+    for (NSNumber *index in order) {
+        int i = index.intValue;
+        const char *layout = dspFaust->getMetadata(i, "SHCUI");
+        NSString *paramMetaString = layout && *layout ? [NSString stringWithUTF8String:layout]
+            : extra[[NSString stringWithUTF8String:dspFaust->getParamAddress(i)]];
+        if (paramMetaString.length) {
             // Split the string by space
             NSArray *components = SHCUITokens(paramMetaString);
             if (components.count == 10) {

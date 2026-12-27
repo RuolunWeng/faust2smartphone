@@ -701,7 +701,13 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
 
                 java.util.HashSet<String> addresses = new java.util.HashSet<>();
                 for (int i = 0; i < dspFaust.getParamsCount(); i++) addresses.add(dspFaust.getParamAddress(i));
-                for (int i = 0; i < dspFaust.getParamsCount(); i++) {
+                // Append inferred controls without changing the first authored tab or DSP indices.
+                List<Integer> order = new ArrayList<>(), additional = new ArrayList<>();
+                for (int index = 0; index < dspFaust.getParamsCount(); index++) {
+                    (extra.containsKey(dspFaust.getParamAddress(index)) ? additional : order).add(index);
+                }
+                order.addAll(additional);
+                for (int i : order) {
                     String dataParamMotionButton = dspFaust.getMetadata(i, "SHCUI");
 
                     if (TextUtils.isEmpty(dataParamMotionButton))
