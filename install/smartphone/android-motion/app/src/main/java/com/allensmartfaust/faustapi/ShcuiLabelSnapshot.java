@@ -66,7 +66,7 @@ final class ShcuiLabelSnapshot {
         }
     }
 
-    private static boolean boundedJson(String json) {
+    static boolean boundedJson(String json) {
         if (json == null || json.length() > MAX_JSON_CHARS
                 || json.getBytes(StandardCharsets.UTF_8).length > MAX_JSON_CHARS) return false;
         int depth = 0;

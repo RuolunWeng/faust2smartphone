@@ -681,7 +681,17 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                 shcuiControls = new ShcuiControls(MainActivity.this, dspFaust);
                 activeRemote = ActiveShcuiRemote.create(MainActivity.this);
                 shcuiControls.setActive(foreground);
-                ShcuiLabelSnapshot labels = ShcuiLabelSnapshot.parse(dspFaust.getJSONUI());
+                String uiSnapshot = dspFaust.getJSONUI();
+                ShcuiLabelSnapshot labels = ShcuiLabelSnapshot.parse(uiSnapshot);
+                Map<String, String> extra = java.util.Collections.emptyMap();
+                if (activeRemote != null) {
+                    try {
+                        extra = ShcuiExtraPage.plan(uiSnapshot);
+                    } catch (IllegalArgumentException invalid) {
+                        Toast.makeText(MainActivity.this, "Extra controls unavailable: " + invalid.getMessage(),
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
                 touchUItabView = new CustomTabView(shcuiHost.getContext());
                 shcuiHost.addView(touchUItabView, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -694,6 +704,8 @@ implements ActivityCompat.OnRequestPermissionsResultCallback {
                 for (int i = 0; i < dspFaust.getParamsCount(); i++) {
                     String dataParamMotionButton = dspFaust.getMetadata(i, "SHCUI");
 
+                    if (TextUtils.isEmpty(dataParamMotionButton))
+                        dataParamMotionButton = extra.get(dspFaust.getParamAddress(i));
                     if (TextUtils.isEmpty(dataParamMotionButton)) continue;
                     String[] components = dataParamMotionButton.trim().split("\\s+");
                     if (components.length != 10) {
