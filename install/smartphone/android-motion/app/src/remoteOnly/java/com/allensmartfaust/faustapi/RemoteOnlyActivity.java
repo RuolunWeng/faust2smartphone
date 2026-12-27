@@ -57,6 +57,7 @@ public final class RemoteOnlyActivity extends Activity {
     private JSONArray outputs;
     private String page;
     private boolean sessionReady;
+    private boolean resumed;
     private String localRevision;
     private LocalRemoteInstrument instrument;
     private String localMeterAddress;
@@ -267,6 +268,9 @@ public final class RemoteOnlyActivity extends Activity {
         for (Map.Entry<String, Double> value : snapshot.entrySet()) show(value.getKey(), value.getValue());
         updateMeters(meters, null);
         sessionReady = true;
+        // The standalone controller has its own window. Never keep it awake
+        // while pairing, after leaving a room or when another app takes focus.
+        status.setKeepScreenOn(resumed);
         main.removeCallbacks(handshakeDeadline);
         String mode = localRevision == null ? "Remote Only" : "Local + Remote";
         String message = mode + " · " + (group.isEmpty() ? "connected" : group);
@@ -605,6 +609,7 @@ public final class RemoteOnlyActivity extends Activity {
         localMeter.setVisibility(View.GONE);
         page = null;
         sessionReady = false;
+        status.setKeepScreenOn(false);
         inputs = outputs = null;
         widgets.clear();
         padsByPath.clear();
@@ -614,7 +619,15 @@ public final class RemoteOnlyActivity extends Activity {
         status.setText(localRevision == null ? "Remote Only · no local audio" : "Local + Remote · pair a matching instrument");
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        status.setKeepScreenOn(sessionReady);
+    }
+
     @Override protected void onPause() {
+        resumed = false;
+        status.setKeepScreenOn(false);
         if (sharingMotion) disconnect();
         super.onPause();
     }
