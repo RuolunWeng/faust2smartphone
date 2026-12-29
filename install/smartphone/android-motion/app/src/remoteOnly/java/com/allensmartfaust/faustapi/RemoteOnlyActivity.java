@@ -383,7 +383,12 @@ public final class RemoteOnlyActivity extends Activity {
         values.put(path, value);
         if (pad != null) pad.showPad();
         if (widget == null) return;
-        if (widget.policy != null) widget.view.displayNumber((float)value);
+        if (widget.slider != null) {
+            float fraction = widget.slider.fraction(value);
+            if (widget.slider.vertical) widget.view.updateVumeterYButton(fraction);
+            else widget.view.updateVumeterXButton(fraction);
+            widget.view.setContentDescription(widget.label + " " + (float)value);
+        } else if (widget.policy != null) widget.view.displayNumber((float)value);
         else if ("button".equals(widget.type)) {
             widget.view.setAlpha(value == 0 ? 1f : .78f);
             widget.view.setSelected(value != 0);
@@ -460,6 +465,8 @@ public final class RemoteOnlyActivity extends Activity {
         final int[] rect;
         final float minimum, maximum;
         final ShcuiNumberPolicy policy;
+        final RemoteSlider slider;
+        int sliderPointer = -1;
         final LocalRemoteInstrument.PadAxes pad;
         final String gatePath;
         int gatePointer = -1;
@@ -474,7 +481,13 @@ public final class RemoteOnlyActivity extends Activity {
             maximum = (float)node.optDouble("max", 1);
             if (!Float.isFinite(minimum) || !Float.isFinite(maximum) || maximum < minimum)
                 throw new IllegalArgumentException("Invalid range");
+            slider = ("hslider".equals(type) || "vslider".equals(type))
+                    ? new RemoteSlider("vslider".equals(type), node.optDouble("min"),
+                            node.optDouble("max"), node.optDouble("step")) : null;
             switch (type) {
+                case "hslider": case "vslider":
+                    policy = null;
+                    break;
                 case "nentry":
                     policy = new ShcuiNumberPolicy(minimum, maximum, node.optDouble("step"));
                     break;
@@ -485,7 +498,7 @@ public final class RemoteOnlyActivity extends Activity {
             }
             ArrayList<Float> initial = new ArrayList<>();
             initial.add(0f);
-            if (pad == null) {
+            if (pad == null && slider == null) {
                 view = CustomButtonFactory.createButtonWithParams(RemoteOnlyActivity.this, type,
                         0, 0, 1, 1, label, address, 0, color, initial);
             } else {
@@ -494,7 +507,8 @@ public final class RemoteOnlyActivity extends Activity {
                 view.setNameForButton(label);
                 view.setPathForButton(address);
                 view.setSelectedColor(color);
-                view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> showPad());
+                if (pad != null)
+                    view.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> showPad());
             }
             view.setContentDescription(label);
             if (type.endsWith("bargraph")) {
@@ -522,6 +536,23 @@ public final class RemoteOnlyActivity extends Activity {
 
         private boolean touch(String address, MotionEvent event) {
             int action = event.getActionMasked();
+            if (slider != null) {
+                if (action == MotionEvent.ACTION_CANCEL) {
+                    sliderPointer = -1;
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_DOWN) sliderPointer = event.getPointerId(0);
+                int index = event.findPointerIndex(sliderPointer);
+                if (index < 0 || (action == MotionEvent.ACTION_POINTER_UP &&
+                        index != event.getActionIndex())) return true;
+                int size = slider.vertical ? view.getHeight() : view.getWidth();
+                float pos = slider.vertical ? event.getY(index) : event.getX(index);
+                if (size > 0 && Float.isFinite(pos) && action != MotionEvent.ACTION_POINTER_DOWN)
+                    write(address, slider.value(pos, size));
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+                    sliderPointer = -1;
+                return true;
+            }
             if (policy != null) {
                 if (action == MotionEvent.ACTION_DOWN) {
                     int direction = event.getX() < view.getWidth() * .25 ? -1 :
@@ -566,6 +597,7 @@ public final class RemoteOnlyActivity extends Activity {
         private double clamp(double value) { return Math.max(0, Math.min(1, value)); }
 
         void release(String address) {
+            sliderPointer = -1;
             if (gatePointer < 0) return;
             gatePointer = -1;
             view.setPressed(false);
