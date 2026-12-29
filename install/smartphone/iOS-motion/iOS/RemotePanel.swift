@@ -463,8 +463,18 @@ private final class RemotePanel: UIViewController {
         ])
         surface.writeGate = { [weak self] path, value in
             guard let self else { return }
-            if let gate = self.padByPath[path], gate != path,
-               let axis = self.controls[path], let min = axis.minimum, let max = axis.maximum {
+            if let control = self.controls[path], ["hslider", "vslider"].contains(control.type),
+               self.padByPath[path] == nil {
+                guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
+                      minimum.isFinite, maximum.isFinite, maximum > minimum else { return }
+                let normalized = min(1, max(0, Double(value)))
+                var target = minimum + (maximum - minimum) * normalized
+                if let step = control.step, step.isFinite, step > 0, normalized > 0, normalized < 1 {
+                    target = minimum + ((target - minimum) / step).rounded() * step
+                }
+                self.send(path, value: min(maximum, max(minimum, target)))
+            } else if let gate = self.padByPath[path], gate != path,
+                      let axis = self.controls[path], let min = axis.minimum, let max = axis.maximum {
                 self.send(path, value: min + (max - min) * value)
             } else {
                 self.send(path, value: value)
@@ -661,7 +671,11 @@ private final class RemotePanel: UIViewController {
                 else { continue }
             } else {
                 guard type == control.type,
-                      ["button", "nentry", "hbargraph", "vbargraph"].contains(type) else { continue }
+                      ["button", "nentry", "hslider", "vslider", "hbargraph", "vbargraph"].contains(type) else { continue }
+                if ["hslider", "vslider"].contains(type) {
+                    guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
+                          minimum.isFinite, maximum.isFinite, maximum > minimum else { continue }
+                }
             }
             let numbers = parts.dropFirst(2).compactMap { Int($0) }
             guard numbers.count == 8,

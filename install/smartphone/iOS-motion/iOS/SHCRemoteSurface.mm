@@ -36,7 +36,7 @@
 @interface SHCRemoteSurface () <CustomButtonDelegate>
 @property (nonatomic, strong) NSMutableDictionary<NSString *, CustomButton *> *controls;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSValue *> *layouts;
-@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *padPositions;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *touchPositions;
 @end
 
 @implementation SHCRemoteSurface
@@ -44,7 +44,7 @@
     if ((self = [super initWithFrame:frame])) {
         _controls = [NSMutableDictionary dictionary];
         _layouts = [NSMutableDictionary dictionary];
-        _padPositions = [NSMutableDictionary dictionary];
+        _touchPositions = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -79,8 +79,8 @@
         if (!CGRectEqualToRect(self.controls[address].frame, frame)) {
             self.controls[address].frame = frame;
             [self.controls[address] initStatus];
-            NSArray *padPosition = self.padPositions[address];
-            if (padPosition) [self.controls[address] updateTouchUIWithValue:padPosition];
+            NSArray *position = self.touchPositions[address];
+            if (position) [self.controls[address] updateTouchUIWithValue:position];
         }
     }
 }
@@ -92,6 +92,14 @@
     } else if ([control.customButtonType isEqualToString:@"button"]) {
         control.alpha = value == 0 ? 1.0 : 0.78;
         control.accessibilityValue = value == 0 ? @"0" : @"1";
+    } else if ([control.customButtonType isEqualToString:@"hslider"] ||
+               [control.customButtonType isEqualToString:@"vslider"]) {
+        if (!(maximum > minimum)) return;
+        CGFloat position = MIN(1, MAX(0, (value - minimum) / (maximum - minimum)));
+        NSArray *values = @[@(position)];
+        self.touchPositions[address] = values;
+        [control updateTouchUIWithValue:values];
+        control.accessibilityValue = [NSString stringWithFormat:@"%.4g", (double)value];
     } else if (!control.userInteractionEnabled) {
         [control updateMeterRawValue:value minimum:minimum maximum:maximum];
         control.accessibilityValue = [NSString stringWithFormat:@"%.4g", (double)value];
@@ -100,7 +108,7 @@
 - (void)showPadGate:(CGFloat)gate x:(CGFloat)x y:(CGFloat)y address:(NSString *)address {
     CustomButton *pad = self.controls[address];
     NSArray *values = @[@(gate), @(x), @(y)];
-    self.padPositions[address] = values;
+    self.touchPositions[address] = values;
     [pad updateTouchUIWithValue:values];
     pad.accessibilityValue = [NSString stringWithFormat:@"%@ %.2f %.2f", gate != 0 ? @"Held" : @"Released", x, y];
 }
@@ -111,7 +119,7 @@
     }
     [self.controls removeAllObjects];
     [self.layouts removeAllObjects];
-    [self.padPositions removeAllObjects];
+    [self.touchPositions removeAllObjects];
 }
 - (void)buttonTappedWithPath:(NSString *)path value:(CGFloat)value {
     if (self.writeGate) self.writeGate(path, value);
