@@ -18,6 +18,10 @@ public final class RemoteSliderTest {
         check(v.value(100, 100), -2);
         check(v.value(31, 100), .75);
         check(new RemoteSlider(false, 0, 1, 0).value(13, 100), .13);
+        RemoteSlider uneven = new RemoteSlider(false, 0, 1, .3);
+        check(uneven.value(100, 100), 1);
+        check(uneven.value(93, 100), .9);
+        check(new RemoteSlider(true, -1, 1, .3).value(0, 100), 1);
         for (double bad : new double[]{-1, Double.NaN, Double.POSITIVE_INFINITY}) {
             try { new RemoteSlider(false, 0, 1, bad); throw new AssertionError(); }
             catch (IllegalArgumentException expected) {}

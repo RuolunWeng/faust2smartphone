@@ -92,6 +92,12 @@
     } else if ([control.customButtonType isEqualToString:@"button"]) {
         control.alpha = value == 0 ? 1.0 : 0.78;
         control.accessibilityValue = value == 0 ? @"0" : @"1";
+    } else if ([control.customButtonType isEqualToString:@"checkbox"]) {
+        BOOL on = value != 0;
+        NSArray *state = @[@(on)];
+        self.touchPositions[address] = state;
+        [control updateTouchUIWithValue:state];
+        control.accessibilityValue = on ? @"On" : @"Off";
     } else if ([control.customButtonType isEqualToString:@"hslider"] ||
                [control.customButtonType isEqualToString:@"vslider"]) {
         if (!(maximum > minimum)) return;

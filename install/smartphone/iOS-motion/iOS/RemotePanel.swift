@@ -671,7 +671,7 @@ private final class RemotePanel: UIViewController {
                 else { continue }
             } else {
                 guard type == control.type,
-                      ["button", "nentry", "hslider", "vslider", "hbargraph", "vbargraph"].contains(type) else { continue }
+                      ["button", "checkbox", "nentry", "hslider", "vslider", "hbargraph", "vbargraph"].contains(type) else { continue }
                 if ["hslider", "vslider"].contains(type) {
                     guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
                           minimum.isFinite, maximum.isFinite, maximum > minimum else { continue }
@@ -763,7 +763,9 @@ private final class RemotePanel: UIViewController {
         }
         guard let control = controls[path] else { return }
         // Shared numeric settings follow the host. Remote gates never trigger phone audio.
-        if control.type == "nentry", padByPath[path] == nil, values[path] != value { audio?.write(Float(value), address: path) }
+        if ["nentry", "hslider", "vslider"].contains(control.type), padByPath[path] == nil, values[path] != value {
+            audio?.write(Float(value), address: path)
+        }
         update(path, value: value)
     }
 

@@ -388,6 +388,10 @@ public final class RemoteOnlyActivity extends Activity {
             if (widget.slider.vertical) widget.view.updateVumeterYButton(fraction);
             else widget.view.updateVumeterXButton(fraction);
             widget.view.setContentDescription(widget.label + " " + (float)value);
+        } else if (widget.toggle != null) {
+            boolean on = value != 0;
+            widget.view.updateButtonSelectedColor(on);
+            widget.view.setContentDescription(widget.label + (on ? " On" : " Off"));
         } else if (widget.policy != null) widget.view.displayNumber((float)value);
         else if ("button".equals(widget.type)) {
             widget.view.setAlpha(value == 0 ? 1f : .78f);
@@ -426,7 +430,7 @@ public final class RemoteOnlyActivity extends Activity {
             return;
         }
         // Shared numeric settings follow the host. Remote gates never trigger phone audio.
-        if (widget.policy != null && instrument != null && !Objects.equals(values.get(path), value))
+        if ((widget.policy != null || widget.slider != null) && instrument != null && !Objects.equals(values.get(path), value))
             instrument.write(path, (float)value);
         show(path, value);
     }
@@ -466,6 +470,7 @@ public final class RemoteOnlyActivity extends Activity {
         final float minimum, maximum;
         final ShcuiNumberPolicy policy;
         final RemoteSlider slider;
+        final RemoteToggle toggle;
         int sliderPointer = -1;
         final LocalRemoteInstrument.PadAxes pad;
         final String gatePath;
@@ -484,8 +489,9 @@ public final class RemoteOnlyActivity extends Activity {
             slider = ("hslider".equals(type) || "vslider".equals(type))
                     ? new RemoteSlider("vslider".equals(type), node.optDouble("min"),
                             node.optDouble("max"), node.optDouble("step")) : null;
+            toggle = "checkbox".equals(type) ? new RemoteToggle() : null;
             switch (type) {
-                case "hslider": case "vslider":
+                case "checkbox": case "hslider": case "vslider":
                     policy = null;
                     break;
                 case "nentry":
@@ -516,6 +522,12 @@ public final class RemoteOnlyActivity extends Activity {
                 return;
             }
             view.setClickable(true);
+            if (toggle != null) {
+                view.setOnClickListener(ignored -> {
+                    Double current = values.get(address);
+                    if (current != null) write(address, current == 0 ? 1 : 0);
+                });
+            }
             if (policy != null) {
                 view.setNumberAction(direction -> changeNumber(address, direction));
                 view.setOnClickListener(ignored -> changeNumber(address, 0));
@@ -536,6 +548,7 @@ public final class RemoteOnlyActivity extends Activity {
 
         private boolean touch(String address, MotionEvent event) {
             int action = event.getActionMasked();
+            if (toggle != null) return touchToggle(event, action);
             if (slider != null) {
                 if (action == MotionEvent.ACTION_CANCEL) {
                     sliderPointer = -1;
@@ -577,6 +590,26 @@ public final class RemoteOnlyActivity extends Activity {
             return true;
         }
 
+        private boolean touchToggle(MotionEvent event, int action) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                toggle.start(event.getPointerId(0));
+                view.setPressed(true);
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                toggle.cancel();
+                view.setPressed(false);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                int index = event.getActionIndex();
+                int pointer = event.getPointerId(index);
+                if (toggle.owns(pointer)) {
+                    float x = event.getX(index), y = event.getY(index);
+                    boolean inside = x >= 0 && x < view.getWidth() && y >= 0 && y < view.getHeight();
+                    view.setPressed(false);
+                    if (toggle.release(pointer, inside)) view.performClick();
+                }
+            }
+            return true;
+        }
+
         private void movePad(MotionEvent event, int pointer) {
             double x = clamp((double)event.getX(pointer) / view.getWidth());
             double y = clamp(1 - (double)event.getY(pointer) / view.getHeight());
@@ -598,6 +631,10 @@ public final class RemoteOnlyActivity extends Activity {
 
         void release(String address) {
             sliderPointer = -1;
+            if (toggle != null) {
+                toggle.cancel();
+                view.setPressed(false);
+            }
             if (gatePointer < 0) return;
             gatePointer = -1;
             view.setPressed(false);
