@@ -53,7 +53,8 @@
     if (self.controls[address]) return;
     BOOL isPad = [type isEqualToString:@"pad"];
     Class style = isPad ? SHCRemotePad.class : CustomButton.class;
-    CustomButton *control = [[style alloc] initWithButtonType:type X:0 Y:0 Width:160 Height:48
+    BOOL isKnob = [type isEqualToString:@"knob"];
+    CustomButton *control = [[style alloc] initWithButtonType:(isKnob ? @"hslider" : type) X:0 Y:0 Width:160 Height:48
                                                        name:label path:address tag:0 selectedColor:color
                                                   lineInits:isPad ? @[@0, @0] : @[@0]];
     if (!control) return;
@@ -61,6 +62,7 @@
     control.isAccessibilityElement = YES;
     control.accessibilityLabel = label;
     control.accessibilityIdentifier = address;
+    if (isKnob) [control configureKnobWithValue:0];
     if ([type isEqualToString:@"hbargraph"] || [type isEqualToString:@"vbargraph"]) {
         control.userInteractionEnabled = NO;
         [control configureMeterStyle:@"default" unit:@""];
@@ -104,7 +106,8 @@
         CGFloat position = MIN(1, MAX(0, (value - minimum) / (maximum - minimum)));
         NSArray *values = @[@(position)];
         self.touchPositions[address] = values;
-        [control updateTouchUIWithValue:values];
+        if (control.usesKnob) [control configureKnobWithValue:position];
+        else [control updateTouchUIWithValue:values];
         control.accessibilityValue = [NSString stringWithFormat:@"%.4g", (double)value];
     } else if (!control.userInteractionEnabled) {
         [control updateMeterRawValue:value minimum:minimum maximum:maximum];
@@ -138,7 +141,9 @@
 - (void)nentryButton:(CustomButton *)button increment:(NSInteger)direction {
     if (self.stepNumber && direction) self.stepNumber(button.pathForButton, direction);
 }
-- (void)knobButton:(CustomButton *)button normalizedValue:(CGFloat)value {}
+- (void)knobButton:(CustomButton *)button normalizedValue:(CGFloat)value {
+    if (self.writeGate) self.writeGate(button.pathForButton, value);
+}
 - (void)enumButton:(CustomButton *)button optionIndex:(NSInteger)index {}
 - (void)buttonTappedCue {}
 - (void)buttonTappedNextCue {}

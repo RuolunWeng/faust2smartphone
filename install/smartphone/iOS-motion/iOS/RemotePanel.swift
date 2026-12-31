@@ -401,6 +401,7 @@ private final class RemotePanel: UIViewController {
     private var pageAddresses: [String: Set<String>] = [:]
     private var selectedPage: String?
     private var heldGates: Set<String> = []
+    private var knobPaths: Set<String> = []
     private var relay: RemoteRelay?
     private var receiveTask: Task<Void, Never>?
     private var joinDeadline: Task<Void, Never>?
@@ -471,8 +472,8 @@ private final class RemotePanel: UIViewController {
         ])
         surface.writeGate = { [weak self] path, value in
             guard let self, self.isControlVisible(self.padByPath[path] ?? path) else { return }
-            if let control = self.controls[path], ["hslider", "vslider"].contains(control.type),
-               self.padByPath[path] == nil {
+            if let control = self.controls[path], self.padByPath[path] == nil,
+               self.knobPaths.contains(path) || ["hslider", "vslider"].contains(control.type) {
                 guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
                       minimum.isFinite, maximum.isFinite, maximum > minimum else { return }
                 let normalized = min(1, max(0, Double(value)))
@@ -680,13 +681,15 @@ private final class RemotePanel: UIViewController {
             if type == "pad" {
                 guard let (x, y) = axes, snapshot.values[x.address] != nil, snapshot.values[y.address] != nil
                 else { continue }
+            } else if type == "knob" {
+                guard ["nentry", "hslider", "vslider"].contains(control.type) else { continue }
             } else {
                 guard type == control.type,
                       ["button", "checkbox", "nentry", "hslider", "vslider", "hbargraph", "vbargraph"].contains(type) else { continue }
-                if ["hslider", "vslider"].contains(type) {
-                    guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
-                          minimum.isFinite, maximum.isFinite, maximum > minimum else { continue }
-                }
+            }
+            if ["knob", "hslider", "vslider"].contains(type) {
+                guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
+                      minimum.isFinite, maximum.isFinite, maximum > minimum else { continue }
             }
             let numbers = parts.dropFirst(2).compactMap { Int($0) }
             guard numbers.count == 8,
@@ -698,6 +701,7 @@ private final class RemotePanel: UIViewController {
             let page = String(parts[0])
             if pageAddresses[page] == nil { pageOrder.append(page) }
             pageAddresses[page, default: []].insert(control.address)
+            if type == "knob" { knobPaths.insert(control.address) }
             controls[control.address] = control
             if let (x, y) = axes {
                 padAxes[control.address] = (x, y)
@@ -863,6 +867,7 @@ private final class RemotePanel: UIViewController {
         heldGates.removeAll()
         pageAddresses.removeAll()
         pageOrder.removeAll()
+        knobPaths.removeAll()
         selectedPage = nil
         pageButton.menu = nil
         pageButton.isHidden = true
