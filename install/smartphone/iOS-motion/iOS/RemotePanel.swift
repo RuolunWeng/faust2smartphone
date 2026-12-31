@@ -396,6 +396,11 @@ private final class RemotePanel: UIViewController {
     private var lastMotionReading: TimeInterval?
     private var assignedAcceleration: [String: Int] = [:]
     private let surface = SHCRemoteSurface(frame: .zero)
+    private let pageButton = UIButton(type: .system)
+    private var pageOrder: [String] = []
+    private var pageAddresses: [String: Set<String>] = [:]
+    private var selectedPage: String?
+    private var heldGates: Set<String> = []
     private var relay: RemoteRelay?
     private var receiveTask: Task<Void, Never>?
     private var joinDeadline: Task<Void, Never>?
@@ -450,7 +455,10 @@ private final class RemotePanel: UIViewController {
         shareAcceleration.accessibilityLabel = motionLabel.text
         let motionOption = UIStackView(arrangedSubviews: [motionLabel, shareAcceleration])
         motionOption.spacing = 8
-        let stack = UIStackView(arrangedSubviews: [status, address, motionOption, actions, localMeter, surface])
+        pageButton.accessibilityIdentifier = "remoteSHCUIPage"
+        pageButton.showsMenuAsPrimaryAction = true
+        pageButton.isHidden = true
+        let stack = UIStackView(arrangedSubviews: [status, address, motionOption, actions, localMeter, pageButton, surface])
         stack.axis = .vertical
         stack.spacing = 12
         view.addSubview(stack)
@@ -462,7 +470,7 @@ private final class RemotePanel: UIViewController {
             surface.heightAnchor.constraint(equalToConstant: 290)
         ])
         surface.writeGate = { [weak self] path, value in
-            guard let self else { return }
+            guard let self, self.isControlVisible(self.padByPath[path] ?? path) else { return }
             if let control = self.controls[path], ["hslider", "vslider"].contains(control.type),
                self.padByPath[path] == nil {
                 guard control.remoteEnabled, let minimum = control.minimum, let maximum = control.maximum,
@@ -477,11 +485,16 @@ private final class RemotePanel: UIViewController {
                       let axis = self.controls[path], let min = axis.minimum, let max = axis.maximum {
                 self.send(path, value: min + (max - min) * value)
             } else {
+                if self.controls[path]?.type == "button" || self.padAxes[path] != nil {
+                    if value == 0 { self.heldGates.remove(path) }
+                    else { self.heldGates.insert(path) }
+                }
                 self.send(path, value: value)
             }
         }
         surface.stepNumber = { [weak self] path, direction in
-            guard let self, let control = self.controls[path], let value = self.values[path],
+            guard let self, self.isControlVisible(path),
+                  let control = self.controls[path], let value = self.values[path],
                   let minimum = control.minimum, let maximum = control.maximum,
                   let step = control.step, step > 0 else { return }
             self.send(path, value: min(maximum, max(minimum, value + Double(direction) * step)))
@@ -655,15 +668,13 @@ private final class RemotePanel: UIViewController {
         joinDeadline = nil
         assignedAcceleration = snapshot.assignedAcceleration
         status.text = snapshot.group.map { mode + " • " + $0 } ?? mode + " • connected"
-        // The first Remote Only export renders one page of native SHCUI controls.
-        var page: String?
         for control in snapshot.descriptor.controls where snapshot.group == nil || control.group == snapshot.group {
             let available = control.isMeter
                 ? snapshot.meters[control.address] != nil
                 : snapshot.values[control.address] != nil
-            guard available, let metadata = control.shcui else { continue }
+            guard available, control.isMeter || control.remoteEnabled, let metadata = control.shcui else { continue }
             let parts = metadata.split(whereSeparator: \.isWhitespace)
-            guard parts.count == 10, page == nil || page == String(parts[0]) else { continue }
+            guard parts.count == 10 else { continue }
             let type = String(parts[1])
             let axes = type == "pad" ? snapshot.descriptor.padAxes(for: control) : nil
             if type == "pad" {
@@ -684,7 +695,9 @@ private final class RemotePanel: UIViewController {
                   numbers[0] + numbers[2] <= 100, numbers[1] + numbers[3] <= 100,
                   numbers[4...7].allSatisfy({ (0...255).contains($0) })
             else { continue }
-            page = String(parts[0])
+            let page = String(parts[0])
+            if pageAddresses[page] == nil { pageOrder.append(page) }
+            pageAddresses[page, default: []].insert(control.address)
             controls[control.address] = control
             if let (x, y) = axes {
                 padAxes[control.address] = (x, y)
@@ -700,10 +713,32 @@ private final class RemotePanel: UIViewController {
             surface.addControl(type: type, label: control.label, address: control.address,
                                layout: bounds, color: color)
         }
+        if let first = pageOrder.first { showPage(first) }
         for (path, value) in inputs.merging(snapshot.meters, uniquingKeysWith: { first, _ in first }) {
             update(path, value: value)
         }
         if controls.isEmpty { status.text = "Connected • no supported SHCUI controls" }
+    }
+
+    private func isControlVisible(_ address: String) -> Bool {
+        guard let selectedPage else { return false }
+        return pageAddresses[selectedPage]?.contains(address) == true
+    }
+
+    private func showPage(_ page: String) {
+        guard let addresses = pageAddresses[page], selectedPage != page else { return }
+        // Release touches that started on this phone before hiding their controls.
+        for path in heldGates { send(path, value: 0) }
+        heldGates.removeAll()
+        selectedPage = page
+        surface.showControls(addresses: addresses)
+        pageButton.isHidden = pageOrder.count < 2
+        pageButton.setTitle(page, for: .normal)
+        pageButton.menu = UIMenu(children: pageOrder.map { name in
+            UIAction(title: name, state: name == page ? .on : .off) { [weak self] _ in
+                self?.showPage(name)
+            }
+        })
     }
 
     private func startMotion(on client: RemoteRelay) {
@@ -771,7 +806,7 @@ private final class RemotePanel: UIViewController {
 
     private func send(_ path: String, value: Double) {
         guard let relay, assignedAcceleration[path] == nil,
-              let control = controls[path], !control.isMeter, Float(value).isFinite else { return }
+              let control = controls[path], control.remoteEnabled, !control.isMeter, Float(value).isFinite else { return }
         audio?.write(Float(value), address: path)
         update(path, value: value)
         let previous = lastWrite
@@ -825,6 +860,12 @@ private final class RemotePanel: UIViewController {
         values.removeAll()
         padAxes.removeAll()
         padByPath.removeAll()
+        heldGates.removeAll()
+        pageAddresses.removeAll()
+        pageOrder.removeAll()
+        selectedPage = nil
+        pageButton.menu = nil
+        pageButton.isHidden = true
         surface.clear()
         status.text = idleStatus
     }

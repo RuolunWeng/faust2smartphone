@@ -118,6 +118,11 @@
     [pad updateTouchUIWithValue:values];
     pad.accessibilityValue = [NSString stringWithFormat:@"%@ %.2f %.2f", gate != 0 ? @"Held" : @"Released", x, y];
 }
+- (void)showControlsAtAddresses:(NSSet<NSString *> *)addresses {
+    [self.controls enumerateKeysAndObjectsUsingBlock:^(NSString *address, CustomButton *control, BOOL *stop) {
+        control.hidden = ![addresses containsObject:address];
+    }];
+}
 - (void)clear {
     for (CustomButton *control in self.controls.allValues) {
         control.delegate = nil;

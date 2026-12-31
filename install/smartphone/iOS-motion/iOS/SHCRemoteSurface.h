@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
         atAddress:(NSString *)address NS_SWIFT_NAME(showValue(_:minimum:maximum:address:));
 - (void)showPadGate:(CGFloat)gate x:(CGFloat)x y:(CGFloat)y address:(NSString *)address
     NS_SWIFT_NAME(showPad(gate:x:y:address:));
+- (void)showControlsAtAddresses:(NSSet<NSString *> *)addresses NS_SWIFT_NAME(showControls(addresses:));
 - (void)clear;
 @end
 NS_ASSUME_NONNULL_END
