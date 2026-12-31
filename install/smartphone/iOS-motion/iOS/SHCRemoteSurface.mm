@@ -1,5 +1,32 @@
 #import "SHCRemoteSurface.h"
 #import "CustomButton.h"
+#include "SHCStyleDescriptor.h"
+
+// Older Faust WASM descriptors replace the option's quote delimiters with
+// dashes. Accept only the complete, bounded form; keep the normal parser for
+// numeric syntax, duplicate checks, float representation and range validation.
+static NSString *normalizedWasmMenu(NSString *style) {
+    if ([style lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 65536 ||
+        ![style hasPrefix:@"menu{"] || ![style hasSuffix:@"}"]) return style;
+    NSString *body = [style substringWithRange:NSMakeRange(5, style.length - 6)];
+    NSArray<NSString *> *entries = [body componentsSeparatedByString:@";"];
+    if (entries.count > 128) return style;
+    NSRegularExpression *choice = [NSRegularExpression
+        regularExpressionWithPattern:@"^\\s*-([^;{}\\r\\n]{1,256})-\\s*:\\s*([+0-9.eE-]+)\\s*$"
+        options:0 error:NULL];
+    NSMutableArray<NSString *> *normalized = [NSMutableArray array];
+    for (NSString *entry in entries) {
+        NSRange whole = NSMakeRange(0, entry.length);
+        NSTextCheckingResult *match = [choice firstMatchInString:entry options:0 range:whole];
+        if (!match || !NSEqualRanges(match.range, whole)) return style;
+        NSString *label = [entry substringWithRange:[match rangeAtIndex:1]];
+        label = [label stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+        label = [label stringByReplacingOccurrencesOfString:@"'" withString:@"\\'"];
+        NSString *value = [entry substringWithRange:[match rangeAtIndex:2]];
+        [normalized addObject:[NSString stringWithFormat:@"'%@':%@",label,value]];
+    }
+    return [NSString stringWithFormat:@"menu{%@}",[normalized componentsJoinedByString:@";"]];
+}
 
 @interface SHCRemotePad : CustomButton
 @property (nonatomic, weak) UITouch *activeTouch;
@@ -72,6 +99,26 @@
     [self addSubview:control];
     [self setNeedsLayout];
 }
+- (BOOL)addMenuWithStyle:(NSString *)style parameterType:(NSString *)type minimum:(double)minimum maximum:(double)maximum
+                   label:(NSString *)label address:(NSString *)address layout:(CGRect)layout color:(UIColor *)color {
+    auto options = SHCParseStyle(style.UTF8String ?: "");
+    if (!options.valid) options = SHCParseStyle(normalizedWasmMenu(style).UTF8String ?: "");
+    if (options.kind != "menu" || !SHCStyleFits(options, type.UTF8String ?: "") ||
+        !SHCStyleOptionsFit(options, minimum, maximum)) return NO;
+    NSMutableArray<NSString *> *labels = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *values = [NSMutableArray array];
+    for (const auto &option : options.options) {
+        NSString *title = [NSString stringWithUTF8String:option.label.c_str()];
+        if (!title) return NO;
+        [labels addObject:title];
+        [values addObject:@((float)option.value)];
+    }
+    [self addControl:type label:label address:address layout:layout color:color];
+    CustomButton *control = self.controls[address];
+    if (!control) return NO;
+    [control configureMenuLabels:labels values:values];
+    return YES;
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
     for (NSString *address in self.controls) {
@@ -89,7 +136,11 @@
 - (void)showValue:(CGFloat)value minimum:(CGFloat)minimum maximum:(CGFloat)maximum atAddress:(NSString *)address {
     CustomButton *control = self.controls[address];
     if (!control) return;
-    if ([control.customButtonType isEqualToString:@"nentry"]) {
+    if (control.usesMenu) {
+        [control displayEnumValue:value];
+        NSUInteger index = [control.enumValues indexOfObject:@((float)value)];
+        control.accessibilityValue = index == NSNotFound ? @"Unmatched" : control.enumLabels[index];
+    } else if ([control.customButtonType isEqualToString:@"nentry"]) {
         [control displayNentryValue:value unit:@""];
     } else if ([control.customButtonType isEqualToString:@"button"]) {
         control.alpha = value == 0 ? 1.0 : 0.78;
@@ -139,7 +190,11 @@
     if (self.writeGate) self.writeGate(path, value);
 }
 - (void)nentryButton:(CustomButton *)button increment:(NSInteger)direction {
-    if (self.stepNumber && direction) self.stepNumber(button.pathForButton, direction);
+    if (button.usesMenu) {
+        if (self.openMenu) self.openMenu(button.pathForButton, button.enumLabels, button.enumValues);
+    } else if (self.stepNumber && direction) {
+        self.stepNumber(button.pathForButton, direction);
+    }
 }
 - (void)knobButton:(CustomButton *)button normalizedValue:(CGFloat)value {
     if (self.writeGate) self.writeGate(button.pathForButton, value);

@@ -4,6 +4,10 @@ NS_ASSUME_NONNULL_BEGIN
 @interface SHCRemoteSurface : UIView
 @property (nonatomic, copy, nullable) void (^writeGate)(NSString *address, CGFloat value);
 @property (nonatomic, copy, nullable) void (^stepNumber)(NSString *address, NSInteger direction);
+@property (nonatomic, copy, nullable) void (^openMenu)(NSString *address, NSArray<NSString *> *labels, NSArray<NSNumber *> *values);
+- (BOOL)addMenuWithStyle:(NSString *)style parameterType:(NSString *)type minimum:(double)minimum maximum:(double)maximum
+                   label:(NSString *)label address:(NSString *)address layout:(CGRect)layout color:(UIColor *)color
+    NS_SWIFT_NAME(addMenu(style:parameterType:minimum:maximum:label:address:layout:color:));
 - (void)addControl:(NSString *)type label:(NSString *)label address:(NSString *)address
             layout:(CGRect)layout color:(UIColor *)color NS_SWIFT_NAME(addControl(type:label:address:layout:color:));
 - (void)showValue:(CGFloat)value minimum:(CGFloat)minimum maximum:(CGFloat)maximum

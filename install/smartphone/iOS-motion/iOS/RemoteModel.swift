@@ -59,6 +59,7 @@ public struct RemoteControl: Sendable, Identifiable {
     public let maximum: Double?
     public let step: Double?
     public let shcui: String?
+    let style: String?
     public let group: String?
     let parent: Int
     let remoteEnabled: Bool
@@ -105,7 +106,8 @@ public struct RemoteDescriptor: Sendable {
                     result.append(RemoteControl(
                         address: address, label: node.label ?? address, type: node.type,
                         minimum: node.min, maximum: node.max, step: node.step,
-                        shcui: node.meta?.compactMap { $0["SHCUI"] }.first, group: group,
+                        shcui: node.meta?.compactMap { $0["SHCUI"] }.first,
+                        style: node.meta?.compactMap { $0["style"] }.first, group: group,
                         parent: parent, remoteEnabled: !(node.meta ?? []).contains {
                             $0["remote"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "off"
                         }, accelerationAxis: Self.accelerationAxis(of: node),

@@ -402,6 +402,7 @@ private final class RemotePanel: UIViewController {
     private var selectedPage: String?
     private var heldGates: Set<String> = []
     private var knobPaths: Set<String> = []
+    private weak var menuPrompt: UIAlertController?
     private var relay: RemoteRelay?
     private var receiveTask: Task<Void, Never>?
     private var joinDeadline: Task<Void, Never>?
@@ -493,6 +494,9 @@ private final class RemotePanel: UIViewController {
                 self.send(path, value: value)
             }
         }
+        surface.openMenu = { [weak self] path, labels, options in
+            self?.openControlMenu(path: path, labels: labels, options: options)
+        }
         surface.stepNumber = { [weak self] path, direction in
             guard let self, self.isControlVisible(path),
                   let control = self.controls[path], let value = self.values[path],
@@ -500,6 +504,21 @@ private final class RemotePanel: UIViewController {
                   let step = control.step, step > 0 else { return }
             self.send(path, value: min(maximum, max(minimum, value + Double(direction) * step)))
         }
+    }
+
+    private func openControlMenu(path: String, labels: [String], options: [NSNumber]) {
+        guard let relay, isControlVisible(path), let control = controls[path], control.remoteEnabled,
+              labels.count == options.count, presentedViewController == nil else { return }
+        let prompt = UIAlertController(title: control.label, message: nil, preferredStyle: .alert)
+        for (label, option) in zip(labels, options) {
+            prompt.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                guard let self, self.relay === relay, self.isControlVisible(path) else { return }
+                self.send(path, value: option.doubleValue)
+            })
+        }
+        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        menuPrompt = prompt
+        present(prompt, animated: true)
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -681,7 +700,7 @@ private final class RemotePanel: UIViewController {
             if type == "pad" {
                 guard let (x, y) = axes, snapshot.values[x.address] != nil, snapshot.values[y.address] != nil
                 else { continue }
-            } else if type == "knob" {
+            } else if type == "knob" || type == "menu" {
                 guard ["nentry", "hslider", "vslider"].contains(control.type) else { continue }
             } else {
                 guard type == control.type,
@@ -698,6 +717,16 @@ private final class RemotePanel: UIViewController {
                   numbers[0] + numbers[2] <= 100, numbers[1] + numbers[3] <= 100,
                   numbers[4...7].allSatisfy({ (0...255).contains($0) })
             else { continue }
+            let bounds = CGRect(x: CGFloat(numbers[0]) / 100, y: CGFloat(numbers[1]) / 100,
+                                width: CGFloat(numbers[2]) / 100, height: CGFloat(numbers[3]) / 100)
+            let color = UIColor(red: CGFloat(numbers[4]) / 255, green: CGFloat(numbers[5]) / 255,
+                                blue: CGFloat(numbers[6]) / 255, alpha: CGFloat(numbers[7]) / 255)
+            let style = control.style?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let wantsMenu = type == "menu" || (["hslider", "vslider", "nentry"].contains(type) && style.hasPrefix("menu"))
+            let addedMenu = wantsMenu && surface.addMenu(style: style, parameterType: control.type,
+                minimum: control.minimum ?? .nan, maximum: control.maximum ?? .nan,
+                label: control.label, address: control.address, layout: bounds, color: color)
+            if type == "menu" && !addedMenu { continue }
             let page = String(parts[0])
             if pageAddresses[page] == nil { pageOrder.append(page) }
             pageAddresses[page, default: []].insert(control.address)
@@ -710,12 +739,10 @@ private final class RemotePanel: UIViewController {
                     padByPath[member.address] = control.address
                 }
             }
-            let bounds = CGRect(x: CGFloat(numbers[0]) / 100, y: CGFloat(numbers[1]) / 100,
-                                width: CGFloat(numbers[2]) / 100, height: CGFloat(numbers[3]) / 100)
-            let color = UIColor(red: CGFloat(numbers[4]) / 255, green: CGFloat(numbers[5]) / 255,
-                                blue: CGFloat(numbers[6]) / 255, alpha: CGFloat(numbers[7]) / 255)
-            surface.addControl(type: type, label: control.label, address: control.address,
-                               layout: bounds, color: color)
+            if !addedMenu {
+                surface.addControl(type: type, label: control.label, address: control.address,
+                                   layout: bounds, color: color)
+            }
         }
         if let first = pageOrder.first { showPage(first) }
         for (path, value) in inputs.merging(snapshot.meters, uniquingKeysWith: { first, _ in first }) {
@@ -869,6 +896,8 @@ private final class RemotePanel: UIViewController {
         pageOrder.removeAll()
         knobPaths.removeAll()
         selectedPage = nil
+        menuPrompt?.dismiss(animated: false)
+        menuPrompt = nil
         pageButton.menu = nil
         pageButton.isHidden = true
         surface.clear()
