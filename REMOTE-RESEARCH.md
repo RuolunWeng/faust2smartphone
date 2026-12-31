@@ -38,6 +38,13 @@ Android. Reopening or republishing must preserve saved host edits.
 Document the Faust addresses, controls, meter feedback, and when a change
 to the instrument requires regenerating the mobile projects.
 
+A host-tool bundle that supports saved Web projects can prepare a matching Web
+host and mobile Piece with "--kind web --pair-name NAME --expand-with FAUST".
+Start that project with the bundle’s managed Terminal launcher. The browser
+initially opens a local Web Host on the publisher; **Start session** produces a
+separate TLS-pinned phone invitation. Use the browser or Terminal to stop
+the session. This does not require a Desktop application to be running.
+
 The shared editable Server tools can already export and reopen a project:
 
 ```sh
