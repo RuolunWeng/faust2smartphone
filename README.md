@@ -76,6 +76,10 @@ project directory, prepare a pair and start the saved host:
 ```sh
 faust2smartphone -remotehost create --hostkind web --dsp MyInstrument.dsp --project MyInstrument-Web
 faust2smartphone -remotehost run MyInstrument-Web
+# Use the original DSP and same installed toolchain for each app.
+# Generate the two apps in separate working directories.
+faust2smartphone -iosmotion -remoteonly /path/to/MyInstrument.dsp
+faust2smartphone -androidmotion -remoteonly -oscall /path/to/MyInstrument.dsp
 ```
 
 `--hostkind` accepts `server` (default), `web`, `max`, and `live`. The old
@@ -87,6 +91,11 @@ page and ends the room when you stop the Terminal command. Max and Live still
 require the corresponding native software and dependencies. This preview
 requires Node, Python, and the certificate tools supplied or documented by the
 payload. `FAUST2SMARTPHONE_REMOTE_TOOLS` can point to a compatible development payload.
+With host tools installed, Remote Motion exports prepare an unstamped DSP
+and its supported relative libraries in a temporary directory. Continue using
+the same source filename (the default Piece name) and toolchain when preparing
+each host. Without host tools, the existing Other instrument export and
+explicitly prepared matching DSPs still work.
 
 
 

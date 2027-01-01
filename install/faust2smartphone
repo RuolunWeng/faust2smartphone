@@ -29,8 +29,12 @@ CHECKOUT_INSTALL="$SMARTPHONE_BIN"
 if [ -d "$CHECKOUT_INSTALL/smartphone" ] && [ -d "$CHECKOUT_INSTALL/api-allen" ] &&
    [ -f "$CHECKOUT_INSTALL/faust2api_a" ]; then
 	SMARTPHONE_ASSETS="$CHECKOUT_INSTALL"
+elif [ -d "$SMARTPHONE_BIN/../share/faust/smartphone" ] && [ -f "$SMARTPHONE_BIN/faust2api_a" ]; then
+	SMARTPHONE_ASSETS="$SMARTPHONE_BIN/../share/faust"
+fi
+if [ -f "$SMARTPHONE_BIN/faust2api_a" ]; then
 	faust2api_a() {
-		bash "$CHECKOUT_INSTALL/faust2api_a" "$@"
+		bash "$SMARTPHONE_BIN/faust2api_a" "$@"
 	}
 fi
 
@@ -214,6 +218,19 @@ fi
 
 if [ "$REMOTEONLY" -eq 1 ] || [ "$existing_remote" -eq 1 ]; then
 	SHC_REVISION=$(sed -n '1s/^declare shc_revision "sha256:\([0-9a-f]*\)";$/\1/p' "$FILE")
+	if [ -z "$SHC_REVISION" ] &&
+	   { [ -n "${FAUST2SMARTPHONE_REMOTE_TOOLS:-}" ] || [ -d "$SMARTPHONE_REMOTE_SHARE/remote-tools" ]; }; then
+		. "$SMARTPHONE_REMOTE_SCRIPT"
+		REMOTE_APP_PREPARE=$(mktemp -d "${TMPDIR:-/tmp}/faust2smartphone-app.XXXXXXXX")
+		trap 'rm -rf -- "$REMOTE_APP_PREPARE"' EXIT
+		remotehost_prepare_app "$FILE" "$APPNAME" "$REMOTE_APP_PREPARE"
+		FILE="$REMOTE_APP_PREPARE/$APPNAME.dsp"
+		SHC_REVISION=$(sed -n '1s/^declare shc_revision "sha256:\([0-9a-f]*\)";$/\1/p' "$FILE")
+		if [ -z "$SHC_REVISION" ]; then
+			echo "Remote preparation did not produce a stamped DSP." >&2
+			exit 1
+		fi
+	fi
 	if [ -n "$SHC_REVISION" ]; then
 		actual_revision=$(tail -n +2 "$FILE" | shasum -a 256 | awk '{print $1}')
 		if [ "$actual_revision" != "$SHC_REVISION" ]; then

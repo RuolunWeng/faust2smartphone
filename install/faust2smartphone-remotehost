@@ -35,6 +35,15 @@ remotehost_python() {
     fi
 }
 
+remotehost_prepare_app() {
+    local input="$1" name="$2" output="$3" tools compiler
+    tools=$(remotehost_find_tools) || return
+    compiler=$(remotehost_find_compiler "$tools") || return
+    remotehost_python "$tools/prepare_piece.py" --dsp "$input" --name "$name" \
+        --compiler "$compiler" --output "$output" >/dev/null || return
+    mv "$output/instrument.dsp" "$output/$name.dsp"
+}
+
 remotehost_create() {
     local tools kind='' dsp='' project='' compiler='' name='' legacy=0
     local arg

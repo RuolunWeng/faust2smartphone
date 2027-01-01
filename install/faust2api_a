@@ -20,6 +20,8 @@ API_ASSETS="$FAUSTLIB"
 CHECKOUT_INSTALL="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d "$CHECKOUT_INSTALL/api-allen" ]; then
     API_ASSETS="$CHECKOUT_INSTALL"
+elif [ -d "$CHECKOUT_INSTALL/../share/faust/api-allen" ]; then
+    API_ASSETS="$CHECKOUT_INSTALL/../share/faust"
 fi
 
 # global option variables
