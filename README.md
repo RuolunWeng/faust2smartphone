@@ -77,9 +77,9 @@ project directory, prepare a pair and start the saved host:
 faust2smartphone -remotehost create --hostkind web --dsp MyInstrument.dsp --project MyInstrument-Web
 faust2smartphone -remotehost run MyInstrument-Web
 # Use the original DSP and same installed toolchain for each app.
-# Generate the two apps in separate working directories.
-faust2smartphone -iosmotion -remoteonly /path/to/MyInstrument.dsp
-faust2smartphone -androidmotion -remoteonly -oscall /path/to/MyInstrument.dsp
+mkdir MyInstrument-iOS MyInstrument-Android
+(cd MyInstrument-iOS && faust2smartphone -iosmotion -remoteonly /path/to/MyInstrument.dsp)
+(cd MyInstrument-Android && faust2smartphone -androidmotion -remoteonly -oscall /path/to/MyInstrument.dsp)
 ```
 
 `--hostkind` accepts `server` (default), `web`, `max`, and `live`. The old
