@@ -57,6 +57,37 @@ and follow the installation instruction on its [Github](https://github.com/grame
 
 Run `faust2smartphone -v` to verify that the installed version is `1.201`.
 
+### Independent Remote host preview
+
+With a compatible Remote tools payload, install the standalone host tools
+alongside the generator. The payload must include the host scripts, their
+locked Node dependencies, and either its Faust compiler or a compatible Faust
+on PATH. The repository by itself does not contain that payload.
+
+```sh
+cd install
+make install PREFIX="$HOME/.local" REMOTE_TOOLS=/path/to/remote-tools
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The CLI finds the installed tools without a checkout-specific path. From your
+project directory, prepare a pair and start the saved host:
+
+```sh
+faust2smartphone -remotehost create --hostkind web --dsp MyInstrument.dsp --project MyInstrument-Web
+faust2smartphone -remotehost run MyInstrument-Web
+```
+
+`--hostkind` accepts `server` (default), `web`, `max`, and `live`. The old
+`--kind` spelling is accepted during creation. If both specify different types,
+creation fails. Running uses the saved type. Use `--host LAN_IP` with `run` to
+select an interface for the phone, and use a new project directory for each
+creation. Running a paired project opens the appropriate local host or pairing
+page and ends the room when you stop the Terminal command. Max and Live still
+require the corresponding native software and dependencies. This preview
+requires Node, Python, and the certificate tools supplied or documented by the
+payload. `FAUST2SMARTPHONE_REMOTE_TOOLS` can point to a compatible development payload.
+
 
 
 ## How To Use

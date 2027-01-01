@@ -1,0 +1,150 @@
+# Sourced by faust2smartphone. Host tools are a separate installed payload.
+remotehost_error() {
+    printf 'faust2smartphone: %s\n' "$*" >&2
+    return 2
+}
+
+remotehost_find_tools() {
+    local tools="${FAUST2SMARTPHONE_REMOTE_TOOLS:-$SMARTPHONE_REMOTE_SHARE/remote-tools}"
+    if [ ! -f "$tools/create-host-project.mjs" ] || [ ! -f "$tools/prepare_piece.py" ] ||
+       [ ! -f "$tools/terminal_pair.py" ]; then
+        remotehost_error "Remote host tools are missing. Install the Remote tools payload or set FAUST2SMARTPHONE_REMOTE_TOOLS."
+        return
+    fi
+    (cd -- "$tools" && pwd)
+}
+
+remotehost_find_compiler() {
+    local tools="$1"
+    if [ -x "$tools/faust/bin/faust" ]; then
+        printf '%s\n' "$tools/faust/bin/faust"
+    elif [ -x "$tools/faust/bin/faust.exe" ]; then
+        printf '%s\n' "$tools/faust/bin/faust.exe"
+    else
+        command -v faust || remotehost_error "Install Faust and put its compiler on PATH."
+    fi
+}
+
+remotehost_python() {
+    if [ -n "${SHCDYNA_REMOTE_PYTHON:-}" ]; then
+        "$SHCDYNA_REMOTE_PYTHON" "$@"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 "$@"
+    else
+        python "$@"
+    fi
+}
+
+remotehost_create() {
+    local tools kind='' dsp='' project='' compiler='' name='' legacy=0
+    local arg
+    local -a args
+    args=()
+    if [ "$#" -gt 0 ] && [[ "$1" != -* ]]; then
+        tools="$1"
+        shift
+        legacy=1
+    fi
+    while [ "$#" -gt 0 ]; do
+        arg="$1"
+        shift
+        case "$arg" in
+            --hostkind=*|--kind=*|--dsp=*|--project=*|--expand-with=*|--pair-name=*)
+                set -- "${arg#*=}" "$@"
+                arg="${arg%%=*}"
+                ;;
+        esac
+        case "$arg" in
+            --hostkind|--kind|--dsp|--project|--expand-with|--pair-name)
+                if [ "$#" -eq 0 ] || [ -z "$1" ] || [[ "$1" == --* ]]; then
+                    remotehost_error "Missing value for $arg."
+                    return
+                fi
+                case "$arg" in
+                    --hostkind|--kind)
+                        if [ -n "$kind" ] && [ "$kind" != "$1" ]; then
+                            remotehost_error "Conflicting --hostkind and --kind values."
+                            return
+                        fi
+                        kind="$1"
+                        ;;
+                    --dsp) dsp="$1" ;;
+                    --project) project="$1" ;;
+                    --expand-with) compiler="$1" ;;
+                    --pair-name) name="$1" ;;
+                esac
+                shift
+                ;;
+            --host|--host=*)
+                remotehost_error "--host is a LAN IP used by run. Use --hostkind to choose a host at create."
+                return
+                ;;
+            *)
+                remotehost_error "Unknown create option: $arg"
+                return
+                ;;
+        esac
+    done
+    kind="${kind:-server}"
+    case "$kind" in
+        server|web|max|live) ;;
+        *) remotehost_error "Use --hostkind server|web|max|live."; return ;;
+    esac
+    if [ -z "$dsp" ] || [ -z "$project" ]; then
+        remotehost_error "Use create --hostkind $kind --dsp FILE --project NEW_DIRECTORY."
+        return
+    fi
+    if [ "$legacy" -eq 0 ]; then
+        tools=$(remotehost_find_tools) || return
+        if [ ! -d "$tools/node_modules/@grame/faustwasm" ]; then
+            remotehost_error "The installed Remote tools payload is missing its runtime dependencies."
+            return
+        fi
+        [ -n "$compiler" ] || compiler=$(remotehost_find_compiler "$tools") || return
+        [ -n "$name" ] || name=$(basename -- "${dsp%.dsp}") || return
+    fi
+    [ -z "$compiler" ] || args+=(--expand-with "$compiler")
+    [ -z "$name" ] || args+=(--pair-name "$name")
+    node -- "$tools/create-host-project.mjs" --kind "$kind" --dsp "$dsp" --project "$project" "${args[@]}" || return
+    if [ "$legacy" -eq 0 ]; then
+        cp -R "$tools/node_modules" "$project/node_modules" || return
+    fi
+}
+
+remotehost_run() {
+    if [ "$#" -eq 0 ]; then
+        remotehost_error "Use run PROJECT_DIRECTORY [--host LAN_IP] [session options]."
+        return
+    fi
+    local project="$1" arg tools raw=0
+    shift
+    # Keep the low-level API used by the existing Terminal launcher and projects.
+    for arg in "$@"; do
+        case "$arg" in
+            --hostkind|--hostkind=*)
+                remotehost_error "Run uses the saved project's host kind. Use --host for a LAN IP."
+                return
+                ;;
+            --directory|--directory=*|--cert|--cert=*|--key|--key=*|--pin-pairing|--require-pair|--watch-owner|--groups|--kind|--kind=*|--assigned-motion|--osc-input|--osc-input=*|--osc-target|--osc-target=*)
+                raw=1 ;;
+        esac
+    done
+    if [ "$raw" -eq 1 ] || [ ! -f "$project/remote-pair.json" ]; then
+        exec node -- "$project/publish.mjs" --project "$project" "$@"
+    fi
+    tools=$(remotehost_find_tools) || return
+    export PYTHONDONTWRITEBYTECODE=1
+    remotehost_python "$tools/terminal_pair.py" --exporter "$SMARTPHONE_EXPORTER" "$project" "$@"
+}
+
+remotehost_main() {
+    case "${1:-}" in
+        create) shift; remotehost_create "$@" ;;
+        run) shift; remotehost_run "$@" ;;
+        -h|--help|help|'')
+            printf '%s\n' 'faust2smartphone -remotehost create [--hostkind server|web|max|live] --dsp FILE --project NEW_DIRECTORY' \
+                'faust2smartphone -remotehost run PROJECT_DIRECTORY [--host LAN_IP] [session options]'
+            ;;
+        *) remotehost_error "Expected -remotehost create or -remotehost run." ;;
+    esac
+}

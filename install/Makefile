@@ -1,13 +1,13 @@
 # Default values
 DESTDIR ?=
 PREFIX ?=
+REMOTE_TOOLS ?=
 
 # If PREFIX is not set, default to /usr/local
 ifeq ($(PREFIX),)
-    prefix := /usr/local
-else
-    prefix := $(DESTDIR)$(PREFIX)
+    PREFIX := /usr/local
 endif
+prefix := $(DESTDIR)$(PREFIX)
 
 # Destination bin directory
 dest := $(prefix)/bin
@@ -28,7 +28,14 @@ install:
 	##################################
 	#### Smart Hand Computer tool ####
 	##################################
-	install faust2smartphone $(dest)
+	install -d "$(dest)" "$(prefix)/share/faust2smartphone" "$(prefix)/share/faust"
+	install -d "$(prefix)/include/faust/audio" "$(prefix)/include/faust/dsp" "$(prefix)/include/faust/gui"
+	install faust2smartphone "$(dest)/faust2smartphone"
+	install -m 644 faust2smartphone-remotehost "$(prefix)/share/faust2smartphone/faust2smartphone-remotehost"
+ifneq ($(strip $(REMOTE_TOOLS)),)
+	install -d "$(prefix)/share/faust2smartphone/remote-tools"
+	cp -R "$(REMOTE_TOOLS)/." "$(prefix)/share/faust2smartphone/remote-tools/"
+endif
 	rm -rf $(prefix)/share/faust/smartphone
 	cp -r smartphone $(prefix)/share/faust/
 
@@ -71,5 +78,6 @@ uninstall:
 	rm -rf $(prefix)/share/faust/smartphone
 	rm -f $(dest)/faust2api_a
 	rm -f $(dest)/faust2smartphone
+	rm -f "$(prefix)/share/faust2smartphone/faust2smartphone-remotehost"
 	#### Note: LibsndfileReader.h is NOT restored on uninstall.        ####
 	#### To restore the original, reinstall Faust from the Faust repo. ####

@@ -7,27 +7,25 @@
 #                                                                   #
 #####################################################################
 
-# Editable workstation hosts have their own lockfile and terminal entry point.
+# Locate the companion command beside the checkout or below the install prefix.
+SMARTPHONE_BIN="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SMARTPHONE_EXPORTER="$SMARTPHONE_BIN/faust2smartphone"
+SMARTPHONE_REMOTE_SHARE="$SMARTPHONE_BIN/../share/faust2smartphone"
+SMARTPHONE_REMOTE_SCRIPT="$SMARTPHONE_BIN/faust2smartphone-remotehost"
+if [ ! -f "$SMARTPHONE_REMOTE_SCRIPT" ]; then
+    SMARTPHONE_REMOTE_SCRIPT="$SMARTPHONE_REMOTE_SHARE/faust2smartphone-remotehost"
+fi
 if [ "${1:-}" = "-remotehost" ]; then
-	if [ "$#" -lt 3 ]; then
-		echo "Usage: faust2smartphone -remotehost create TOOLS_DIRECTORY [--kind server|web|max|live] --dsp FILE --project NEW_DIRECTORY" >&2
-		echo "       faust2smartphone -remotehost run PROJECT_DIRECTORY [session options]" >&2
-		exit 2
-	fi
-	action=$2
-	directory=$3
-	shift 3
-	case "$action" in
-		create) exec node -- "$directory/create-host-project.mjs" "$@" ;;
-		run) exec node -- "$directory/publish.mjs" --project "$directory" "$@" ;;
-		*) echo "Expected -remotehost create or -remotehost run" >&2; exit 2 ;;
-	esac
+    . "$SMARTPHONE_REMOTE_SCRIPT" || exit
+    shift
+    remotehost_main "$@"
+    exit $?
 fi
 
 . faustpath
 
 SMARTPHONE_ASSETS="$FAUSTLIB"
-CHECKOUT_INSTALL="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+CHECKOUT_INSTALL="$SMARTPHONE_BIN"
 if [ -d "$CHECKOUT_INSTALL/smartphone" ] && [ -d "$CHECKOUT_INSTALL/api-allen" ] &&
    [ -f "$CHECKOUT_INSTALL/faust2api_a" ]; then
 	SMARTPHONE_ASSETS="$CHECKOUT_INSTALL"
@@ -76,7 +74,7 @@ echoHelp ()
 	echo "Option: -ios for Xcode simple project"
 	echo "Option: -iosmotion for Xcode project for SHC"
 	echo "Option: -remoteonly enables Remote in Settings for -iosmotion or -androidmotion"
-	echo "Option: -remotehost create|run uses your installed host tools for editable Server, Web, Max and Max for Live Remote projects"
+	echo "Option: -remotehost --help for independent Server, Web, Max and Max for Live projects"
 	echo "Option: -iosplugin for Xcode project with faust plugin"
 	echo "Option: -android for Android Studio simple project"
 	echo "Option: -androidmotion for Android Studio project for SHC"
